@@ -4,7 +4,6 @@ import React, { useState, useMemo } from 'react';
 import {
   Building2,
   ShieldCheck,
-  TrendingUp,
   Users,
   CheckCircle2,
   Sliders,
@@ -34,13 +33,36 @@ const formatHKD = (amount: number): string =>
   `HK$${Math.round(amount).toLocaleString('en-US')}`;
 
 const formatHKDExact = (amount: number): string =>
-  `HK$${amount.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  `HK$${amount.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  })}`;
 
 type CoopModelId = 'managed' | 'master_lease' | 'joint_venture';
 type AssetHoldMode = 'buy' | 'lease';
 
+interface CooperationModel {
+  id: CoopModelId;
+  badge: string;
+  highlight: boolean;
+  title: string;
+  subtitle: string;
+  feeStructure: string;
+  riskBearer: string;
+  targetAsset: string;
+  cashflow: string;
+  highlights: string[];
+  details: {
+    bestFor: string;
+    investorDuties: string[];
+    teamDuties: string[];
+    settlement: string;
+    timeline: string[];
+  };
+}
+
 export default function InvestorPitchPage() {
-  // 1. 合作模式切換狀態（預設聚焦本輪首推：整棟深度全權管理）
+  // 1. 合作模式切換狀態（預設聚焦本輪首推：整棟深度全權委託管理）
   const [selectedModel, setSelectedModel] = useState<CoopModelId>('managed');
 
   // 2. 動態財務模擬器參數（現場洽談時可直接拖拉演釋）
@@ -49,7 +71,7 @@ export default function InvestorPitchPage() {
   const [avgMonthlyRent, setAvgMonthlyRent] = useState<number>(9000); // 系統驗證均價 HK$9,000
   const [occupancyRate, setOccupancyRate] = useState<number>(100); // 抗風險壓力測試：75% ~ 100%
   const [baseFeeRate, setBaseFeeRate] = useState<number>(15); // 基礎管理費比例 (%)
-  const [bonusFeeRate, setBonusFeeRate] = useState<number>(5); // 達標獎勵費比例 (入住率>=95%觸發)
+  const [bonusFeeRate, setBonusFeeRate] = useState<number>(5); // 達標獎勵費比例 (入住率 >= 95% 觸發)
   const [annualOpexPerRoom, setAnnualOpexPerRoom] = useState<number>(3000); // 每房年均維護清潔雜費
 
   // 資產投入參數（購置整棟 vs 承租整棟）
@@ -157,10 +179,12 @@ export default function InvestorPitchPage() {
     ]
   );
 
-  // 三種合作模式配置資料
-  const cooperationModels = [
+  // ============================================================================
+  // 三種合作模式配置資料（含點擊展開之完整結構細節）
+  // ============================================================================
+  const cooperationModels: CooperationModel[] = [
     {
-      id: 'managed' as CoopModelId,
+      id: 'managed',
       badge: '本輪首推 · 深度綁定',
       highlight: true,
       title: '模式一：整棟投資 + 深度全權委託管理',
@@ -175,9 +199,31 @@ export default function InvestorPitchPage() {
         '即時接入自研 ERP 系統與財務對賬平台，每一筆收支透明可查',
         '共享 500 房流量池與留學/身份/求職部門精準客源，極速滿租',
       ],
+      details: {
+        bestFor:
+          '看好香港整棟物業增值與高租金回報，但不願投入時間管理瑣碎租務的資產型投資者',
+        investorDuties: [
+          '負責整棟物業購置或承租簽約、翻新及家具資本開支 (CAPEX)',
+          '承擔項目實際營運盈虧，享有 100% 物業升值與超額租金紅利',
+          '透過佳寓 ERP 系統隨時查核銀行流水、租客合約與月度損益表',
+        ],
+        teamDuties: [
+          '空間改造規劃、裝修監工、軟裝配置與合規驗收',
+          '全渠道招租定價（留學/身份/求職部門導流 + 社團推廣）',
+          '租客 KYC、電子簽約、批量打厘印、日常管家、維修與退租結算',
+        ],
+        settlement:
+          '租客預繳租金直接進入共管/指定帳戶 ➔ 按月或按季依實收租金結算基礎管理費；年度入住率達 ≥95% 時觸發績效獎勵費。',
+        timeline: [
+          '第 1–2 週：盤源評估與整棟收益測算',
+          '第 3–6 週：空間煥新改造與家具進場',
+          '第 7–8 週：雙品牌聯動預售鎖客',
+          '第 9 週起：滿租交付與系統化透明對賬',
+        ],
+      },
     },
     {
-      id: 'master_lease' as CoopModelId,
+      id: 'master_lease',
       badge: '穩健收息型',
       highlight: false,
       title: '模式二：整棟物業包租承租',
@@ -191,9 +237,31 @@ export default function InvestorPitchPage() {
         '長租期鎖定大業主回報，毋須理會日常市場租金波動',
         '由佳寓負責空間煥新升級，同時提升物業長期資產價值',
       ],
+      details: {
+        bestFor:
+          '追求穩定固定現金流、不願承擔任何空置或運營波動的保守收息型投資者',
+        investorDuties: [
+          '提供合規產權之整棟或整層物業，並簽訂中長期大業主租約（一般 3–5 年起）',
+          '配合提供必要之免租裝修期（視改造規模協商）及結構性大修責任',
+          '按約定週期收取固定租金，無需參與任何日常租客事務',
+        ],
+        teamDuties: [
+          '自費負責室內空間改造、家具家電配置與日常維修保養',
+          '全權承擔招租空置風險、營運開支與租金定價波動',
+          '按時向投資方支付協定租金，合約期滿依約交還物業',
+        ],
+        settlement:
+          '雙方簽訂標準整棟長租協議，按月或按季固定轉帳予投資方，收益與二房東端空置率完全脫鉤。',
+        timeline: [
+          '第 1 週：實地勘察與包租定價評估',
+          '第 2 週：簽訂整棟長租合約與免租期條款',
+          '第 3–6 週：佳寓出資改造並上線營運',
+          '長期：按月/季穩定收取固定大業主租金',
+        ],
+      },
     },
     {
-      id: 'joint_venture' as CoopModelId,
+      id: 'joint_venture',
       badge: '輕資產切入 / 品牌孵化',
       highlight: false,
       title: '模式三：單套合租入股 / 品牌加盟孵化',
@@ -207,10 +275,33 @@ export default function InvestorPitchPage() {
         '完整輸出佳寓裝修標準、銷售話術與數碼化管理系統',
         '跑通單套後可無縫升級至整棟全權委託合作',
       ],
+      details: {
+        bestFor:
+          '希望先以小額資金（單套約 HK$3–6 萬起步）驗證團隊實戰能力，或手上有零散房源尋求標準化託管的合作夥伴',
+        investorDuties: [
+          '按出資比例分攤首年中介、按金及家具啟動費（約 HK$30,000–60,000 / 套）',
+          '與團隊按股權/出資比例共同承擔單套營運盈虧',
+          '項目成本實報實銷，透過系統檢視單套收支明細',
+        ],
+        teamDuties: [
+          '負責大學周邊精準選盤、談價、軟裝配置與滿租招客',
+          '負責全年清潔、管家、維護（年度運營約 HK$30,000 / 套）',
+          '輸出完整品牌形象、標準合約與 ERP 系統（加盟孵化方案）',
+        ],
+        settlement:
+          '租客全年預繳宿舍費 ➔ 扣除大業主租金與實報實銷營運成本後，提取淨利潤 30% 作為團隊服務費，其餘按股比即時分紅。',
+        timeline: [
+          '第 1 週：確認投資份額與大學周邊選盤',
+          '第 2 週：簽約落盤與標準化家具進場',
+          '第 3 週：對接學生客群快速收訂滿租',
+          '年度：全年預繳回籠資金，跑通後升級整棟',
+        ],
+      },
     },
   ];
 
-  const activeModelObj = cooperationModels.find((m) => m.id === selectedModel)!;
+  const activeModelObj =
+    cooperationModels.find((m) => m.id === selectedModel) || cooperationModels[0];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans selection:bg-emerald-200 selection:text-slate-900">
@@ -269,7 +360,6 @@ export default function InvestorPitchPage() {
         id="metrics"
         className="relative bg-slate-900 text-white overflow-hidden border-b border-slate-800"
       >
-        {/* 科技感背景光暈 */}
         <div className="absolute inset-0 pointer-events-none">
           <div className="absolute -top-24 -right-24 w-96 h-96 bg-emerald-500/15 rounded-full blur-3xl" />
           <div className="absolute bottom-0 left-1/4 w-80 h-80 bg-amber-500/10 rounded-full blur-3xl" />
@@ -374,15 +464,12 @@ export default function InvestorPitchPage() {
       {/* ==================================================================== */}
       <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* 左側：佳寓品牌定位深色卡 */}
           <div className="lg:col-span-5 bg-slate-900 text-white rounded-3xl p-7 flex flex-col justify-between shadow-xl">
             <div>
               <span className="text-[10px] font-black uppercase tracking-widest text-amber-400">
                 Brand Positioning · 品牌定位
               </span>
-              <h2 className="text-2xl font-black mt-2">
-                佳寓 —— 港灣之家旗下品牌
-              </h2>
+              <h2 className="text-2xl font-black mt-2">佳寓 —— 港灣之家旗下品牌</h2>
               <p className="text-xs text-emerald-400 font-bold mt-1">
                 專注老宅與整棟別墅，重塑在港居住質感
               </p>
@@ -407,7 +494,6 @@ export default function InvestorPitchPage() {
             </div>
           </div>
 
-          {/* 右側：解決三大核心痛點 */}
           <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-4">
             {[
               {
@@ -456,7 +542,7 @@ export default function InvestorPitchPage() {
       </section>
 
       {/* ==================================================================== */}
-      {/* 4. 三種合作模式互動對比 (重點突出：整棟深度全權委託管理) */}
+      {/* 4. 三種合作模式互動對比 + 點擊動態結構拆解面板 */}
       {/* ==================================================================== */}
       <section id="models" className="bg-white border-y border-slate-200 py-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -469,7 +555,7 @@ export default function InvestorPitchPage() {
                 三種靈活合作路徑，同一套高標準運營體系
               </h2>
               <p className="text-sm text-slate-500 mt-1">
-                本輪重點推進「整棟項目深度全權管理」，讓投資方掌握核心資產與盈虧主導權，專業團隊按比例收取管理費。
+                點擊下方任意卡片，即時展開該模式的雙方權責、資金結算節點與落地時間表。
               </p>
             </div>
           </div>
@@ -481,14 +567,22 @@ export default function InvestorPitchPage() {
               return (
                 <div
                   key={model.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedModel(model.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedModel(model.id);
+                    }
+                  }}
                   className={`relative rounded-3xl p-6 cursor-pointer transition-all flex flex-col justify-between border-2 ${
                     model.highlight
                       ? isSelected
                         ? 'bg-slate-900 text-white border-emerald-500 shadow-2xl scale-[1.01]'
                         : 'bg-slate-900 text-white border-slate-800 hover:border-emerald-500/60 shadow-xl'
                       : isSelected
-                      ? 'bg-emerald-50/50 text-slate-900 border-emerald-600 shadow-lg'
+                      ? 'bg-emerald-50/60 text-slate-900 border-emerald-600 shadow-lg scale-[1.01]'
                       : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-300'
                   }`}
                 >
@@ -562,14 +656,93 @@ export default function InvestorPitchPage() {
                   </div>
 
                   <div className="mt-6 pt-4 border-t border-dashed border-current/15 flex items-center justify-between text-xs font-bold">
-                    <span className={model.highlight ? 'text-emerald-400' : 'text-slate-600'}>
-                      {isSelected ? '✓ 當前檢視方案' : '點擊查看結構細節'}
+                    <span className={model.highlight ? 'text-emerald-400' : 'text-emerald-700'}>
+                      {isSelected ? '✓ 當前展開檢視中' : '點擊展開結構細節'}
                     </span>
                     <ArrowRight size={14} />
                   </div>
                 </div>
               );
             })}
+          </div>
+
+          {/* ★ 點擊卡片後即時切換的「結構細節展開面板」 */}
+          <div
+            key={activeModelObj.id}
+            className="mt-6 bg-slate-900 text-white rounded-3xl p-6 sm:p-7 border border-slate-800 shadow-xl transition-all"
+          >
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-slate-800">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                  <span className="text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                    結構細節拆解 · Structure Breakdown
+                  </span>
+                  <span className="text-xs font-bold text-amber-300">{activeModelObj.badge}</span>
+                </div>
+                <h3 className="text-xl font-black text-white">{activeModelObj.title}</h3>
+                <p className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                  <span className="text-emerald-400 font-bold">最適合對象：</span>
+                  {activeModelObj.details.bestFor}
+                </p>
+              </div>
+
+              <a
+                href="#simulator"
+                className="shrink-0 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black transition shadow-md"
+              >
+                <Calculator size={14} /> 進入下方實時收益試算 <ArrowRight size={14} />
+              </a>
+            </div>
+
+            {/* 雙方權責分工對照 */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
+              <div className="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4">
+                <h4 className="text-xs font-black text-amber-300 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                  <Briefcase size={14} /> 投資方權責與權益
+                </h4>
+                <ul className="space-y-2 text-xs text-slate-200">
+                  {activeModelObj.details.investorDuties.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                      <CheckCircle2 size={14} className="text-amber-400 shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="bg-slate-800/70 border border-slate-700/80 rounded-2xl p-4">
+                <h4 className="text-xs font-black text-emerald-400 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                  <Users size={14} /> 佳寓團隊全權執行範圍
+                </h4>
+                <ul className="space-y-2 text-xs text-slate-200">
+                  {activeModelObj.details.teamDuties.map((item, idx) => (
+                    <li key={idx} className="flex items-start gap-2 leading-relaxed">
+                      <CheckCircle2 size={14} className="text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            {/* 資金結算路徑 + 4 步落地時間軸 */}
+            <div className="mt-4 p-4 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs">
+              <p className="text-slate-300 leading-relaxed">
+                <span className="text-emerald-400 font-black">💰 資金與結算機制：</span>
+                {activeModelObj.details.settlement}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mt-4 pt-4 border-t border-slate-800">
+                {activeModelObj.details.timeline.map((step, i) => (
+                  <div
+                    key={i}
+                    className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-[11px] font-bold text-slate-200"
+                  >
+                    <span className="text-emerald-400 font-mono mr-1.5">0{i + 1}</span>
+                    {step}
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* 結構化條款對比表 */}
@@ -641,7 +814,6 @@ export default function InvestorPitchPage() {
             </p>
           </div>
 
-          {/* 切換：購置整棟 vs 整棟承租 */}
           <div className="inline-flex bg-slate-200/80 p-1 rounded-xl shrink-0 self-start md:self-auto">
             <button
               type="button"
@@ -694,7 +866,6 @@ export default function InvestorPitchPage() {
               </button>
             </div>
 
-            {/* 房數 */}
             <div>
               <div className="flex justify-between text-xs font-bold mb-1.5">
                 <span className="text-slate-600">整棟改造房間數</span>
@@ -711,7 +882,6 @@ export default function InvestorPitchPage() {
               />
             </div>
 
-            {/* 平均月租 */}
             <div>
               <div className="flex justify-between text-xs font-bold mb-1.5">
                 <span className="text-slate-600">單房平均月租金</span>
@@ -728,7 +898,6 @@ export default function InvestorPitchPage() {
               />
             </div>
 
-            {/* 入住率壓力測試 */}
             <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
               <div className="flex justify-between text-xs font-bold mb-1.5">
                 <span className="text-amber-900 flex items-center gap-1">
@@ -750,7 +919,6 @@ export default function InvestorPitchPage() {
               </p>
             </div>
 
-            {/* 管理費比例（基礎 + 獎勵） */}
             <div className="grid grid-cols-2 gap-3 pt-1">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="flex justify-between text-[11px] font-bold mb-1">
@@ -785,7 +953,6 @@ export default function InvestorPitchPage() {
               </div>
             </div>
 
-            {/* 視持有模式顯示成本參數 */}
             {assetHoldMode === 'buy' ? (
               <div>
                 <div className="flex justify-between text-xs font-bold mb-1.5">
@@ -846,7 +1013,6 @@ export default function InvestorPitchPage() {
 
           {/* 右側：即時 P&L 測算結果與三檔壓力測試 */}
           <div className="lg:col-span-7 space-y-5">
-            {/* 核心數字大卡 */}
             <div className="bg-slate-900 text-white rounded-3xl p-6 shadow-xl">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-800">
                 <div>
@@ -887,7 +1053,6 @@ export default function InvestorPitchPage() {
                 </div>
               </div>
 
-              {/* 逐項拆解明細（清晰展現透明分賬） */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 text-xs">
                 <div className="bg-slate-800/70 rounded-xl p-3">
                   <p className="text-slate-400 text-[10px] font-bold">年度租金毛收入</p>
@@ -928,7 +1093,6 @@ export default function InvestorPitchPage() {
               )}
             </div>
 
-            {/* 三檔抗風險敏感度分析表 */}
             <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
               <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                 <h4 className="font-black text-xs text-slate-800 flex items-center gap-1.5">
@@ -956,11 +1120,13 @@ export default function InvestorPitchPage() {
                         className={idx === 0 ? 'bg-emerald-50/40 font-bold' : ''}
                       >
                         <td className="p-3 pl-5">
-                          <span className="font-bold text-slate-800">
-                            {sc.occPercent}% 入住率
-                          </span>
+                          <span className="font-bold text-slate-800">{sc.occPercent}% 入住率</span>
                           <span className="ml-2 text-[10px] text-slate-400">
-                            {idx === 0 ? '（當前實績）' : idx === 1 ? '（保守預估）' : '（極端壓力）'}
+                            {idx === 0
+                              ? '（當前實績）'
+                              : idx === 1
+                              ? '（保守預估）'
+                              : '（極端壓力）'}
                           </span>
                         </td>
                         <td className="p-3 text-right font-mono text-slate-700">
@@ -996,7 +1162,7 @@ export default function InvestorPitchPage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="max-w-2xl mb-10">
             <span className="text-xs font-black uppercase tracking-widest text-emerald-400 flex items-center gap-1.5">
-              <ShieldCheck size={15} /> Risk Management & Tech Moat · 抗風險能力
+              <ShieldCheck size={15} /> Risk Management &amp; Tech Moat · 抗風險能力
             </span>
             <h2 className="text-2xl sm:text-3xl font-black mt-1">
               投資方最關心的 4 大風險，我們用制度與自研系統封堵
@@ -1056,7 +1222,7 @@ export default function InvestorPitchPage() {
       </section>
 
       {/* ==================================================================== */}
-      {/* 7. 成熟組織架構與即戰力團隊 (對應上傳之組織架構圖) */}
+      {/* 7. 成熟組織架構與即戰力團隊 */}
       {/* ==================================================================== */}
       <section id="team" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
         <div className="text-center max-w-2xl mx-auto mb-10">
@@ -1153,9 +1319,21 @@ export default function InvestorPitchPage() {
 
           {/* 4~6. 三大生態導流獨立業務部門 */}
           {[
-            { name: '留學申請部', lead: 'SUEY', desc: '前端升學導流，源頭鎖定來港內地生剛性租房需求' },
-            { name: '身份規劃部', lead: '子佳', desc: '高才/優才/專才家庭與青年客戶對接，延伸整棟高端客群' },
-            { name: '求職培訓部', lead: '天陽', desc: '實習與就業陪跑服務，提升在港留存率與續租黏度' },
+            {
+              name: '留學申請部',
+              lead: 'SUEY',
+              desc: '前端升學導流，源頭鎖定來港內地生剛性租房需求',
+            },
+            {
+              name: '身份規劃部',
+              lead: '子佳',
+              desc: '高才/優才/專才家庭與青年客戶對接，延伸整棟高端客群',
+            },
+            {
+              name: '求職培訓部',
+              lead: '天陽',
+              desc: '實習與就業陪跑服務，提升在港留存率與續租黏度',
+            },
           ].map((dept) => (
             <div
               key={dept.name}
