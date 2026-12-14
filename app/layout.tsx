@@ -7,6 +7,7 @@ import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import RecentBookingsToast from "@/components/RecentBookingsToast";
 import BuddyAIAssistant from "@/components/BuddyAIAssistant";
+import BuddyProactiveCare from "@/components/BuddyProactiveCare";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -31,10 +32,14 @@ export default function RootLayout({
   return (
     <html
       lang="zh-HK"
+      suppressHydrationWarning
       // ★ 強制加入 light class，徹底封殺深色模式黑底
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased light`}
     >
-      <body className="min-h-full flex flex-col relative bg-slate-50 text-slate-900">
+      <body
+        suppressHydrationWarning
+        className="min-h-full flex flex-col relative bg-slate-50 text-slate-900"
+      >
         <Navbar />
 
         {/* ★ 移除了 pt-20 md:pt-24，讓畫面背景直接頂到最上方，完美融入毛玻璃導航列 */}
@@ -44,8 +49,9 @@ export default function RootLayout({
 
         <Footer />
 
-        {/* ★ 全站共用浮動組件：左下角預訂通知 + 右下角 Buddy AI 管家 */}
+        {/* ★ 全站共用浮動組件：左下角預訂通知 + 右下角 Buddy 主動關懷氣泡 & AI 管家 */}
         <RecentBookingsToast />
+        <BuddyProactiveCare />
         <BuddyAIAssistant />
       </body>
     </html>
