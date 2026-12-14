@@ -1,33 +1,34 @@
 /**
- * 官網首頁 Buddy 智能關懷引擎
- * 功能：整合香港天文台 (HKO) 即時/未來預報、2026-2027 香港法定假期、傳統節慶、高校學期作息及時段問候
- * 安全與效能：免 API Key（零洩露風險）、強制鎖定 Asia/Hong_Kong 時區、內建 sessionStorage 15 分鐘快取與 5 秒超時保護
+ * Buddy 智能關懷與本地問答引擎 (lib/buddy-intelligence.ts)
+ * - 數據源：香港天文台 (HKO) 官方開放數據 API (rhrread 即時天氣 / warnsum 警告 / fnd 九天預報)
+ * - 時區安全：強制鎖定 Asia/Hong_Kong (UTC+8)，避免海外或內地訪客時區偏移
+ * - 零金鑰風險：純公開政府端點 + sessionStorage 15 分鐘快取 + 5 秒 Timeout 保護
  */
 
-export type BuddyCategory =
-  | 'warning'   // 惡劣天氣警告（最高優先級）
-  | 'weather'   // 即時與未來幾天天氣生活提醒（帶傘、關窗、抽濕、添衣）
+export type BuddyCareCategory =
+  | 'warning'   // 天文台惡劣天氣警告（最高優先）
   | 'holiday'   // 法定假期前後提醒 & 重大節日祝福
-  | 'school'    // 香港高校學期、Final 考試、寒暑假離港/開學關懷
-  | 'greeting'  // 早午晚時段日常問候
-  | 'browsing'; // 瀏覽停留關懷
+  | 'weather'   // 即時與未來幾天天氣提醒（帶傘、落雨關窗、潮濕抽濕、降溫添衣）
+  | 'school'    // 香港大學學期、Final 考試、寒暑假離港/開學關懷
+  | 'browsing'  // 瀏覽進度與區塊停留關心
+  | 'greeting'; // 早午晚時段問候
 
-export interface BuddyMessage {
+export interface BuddyCareMessage {
   id: string;
-  category: BuddyCategory;
-  priority: number; // 數字越小優先級越高 (0 = 緊急置頂)
-  badge: string;    // 氣泡頂部小標籤
-  text: string;     // 關懷主文案
-  ctaText?: string; // 可選行動按鈕文字
-  ctaHref?: string; // 可選行動按鈕連結
+  category: BuddyCareCategory;
+  priority: number;
+  badge: string;
+  text: string;
+  expression?: 'default' | 'curious' | 'celebration';
+  quickAsk?: string; // 點擊可直接在對話框展開詢問
 }
 
 export interface DayForecastSummary {
-  dateStr: string;  // MM/DD
-  week: string;     // 星期幾
+  dateStr: string; // MM/DD
+  week: string;    // 星期幾
   minTemp: number;
   maxTemp: number;
-  psr: string;      // 降雨概率：低 / 中低 / 中 / 中高 / 高
+  psr: string;     // 降雨概率：低 / 中低 / 中 / 中高 / 高
   desc: string;
 }
 
@@ -36,14 +37,14 @@ export interface HKWeatherSnapshot {
   humidity: number | null;
   activeWarnings: string[];
   warningCodes: string[];
-  forecasts: DayForecastSummary[]; // 未來 3 天預報摘要
+  forecasts: DayForecastSummary[]; // 未來 3 日預報
   updatedAt: number;
 }
 
 // ============================================================================
-// 1. 香港時間工具（強制鎖定 UTC+8，避免海外或內地訪客跨時區日期偏移）
+// 1. 香港時區日期解析工具 (強制鎖定 Asia/Hong_Kong)
 // ============================================================================
-function getHKDateParts(now = new Date()) {
+export function getHKDateParts(now = new Date()) {
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Hong_Kong',
     year: 'numeric',
@@ -61,44 +62,41 @@ function getHKDateParts(now = new Date()) {
   return { year, month, day, hour, isoDate };
 }
 
-/** 計算目標 YYYY-MM-DD 與今日（香港日期）相差天數：正數代表未來，0 代表今天，負數代表剛過去 */
-function diffDaysFromToday(targetIso: string, todayIso: string): number {
+function diffDays(targetIso: string, todayIso: string): number {
   const [ty, tm, td] = targetIso.split('-').map(Number);
   const [cy, cm, cd] = todayIso.split('-').map(Number);
-  const tUtc = Date.UTC(ty, tm - 1, td);
-  const cUtc = Date.UTC(cy, cm - 1, cd);
-  return Math.round((tUtc - cUtc) / 86_400_000);
+  return Math.round((Date.UTC(ty, tm - 1, td) - Date.UTC(cy, cm - 1, cd)) / 86_400_000);
 }
 
 // ============================================================================
-// 2. 2026-2027 香港法定公眾假期與重大節慶日曆
-//    區分 festive（喜慶祝福）與 solemn（清明/重陽追思節日，只提醒出行與關窗，絕不說「快樂」）
+// 2. 2026-2027 香港法定公眾假期與重大節日日曆
+//    區分 festive (喜慶祝福，觸發 celebration 表情) 與 solemn (清明/重陽莊重出行提醒)
 // ============================================================================
-interface CalendarEvent {
-  date: string;       // YYYY-MM-DD（連假以首日為基準，搭配 endDate）
-  endDate?: string;   // 連假結束日
+interface HKCalendarEvent {
+  date: string;
+  endDate?: string;
   name: string;
   type: 'statutory' | 'festival';
   tone: 'festive' | 'solemn';
-  isLongBreak?: boolean; // 是否為 3 日或以上連假（觸發離宿關窗關電提醒）
-  dayOfGreeting: string;
+  isLongBreak?: boolean;
+  dayOfText: string;
 }
 
-const HK_CALENDAR_EVENTS: CalendarEvent[] = [
-  // --- 2026 年底 ---
+const HK_EVENTS: HKCalendarEvent[] = [
+  // 2026 年底
   {
     date: '2026-12-22',
     name: '冬至',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '今日係冬至，「冬大過年」！無論同屋企人定室友一齊，記得食碗熱湯圓或者團圓飯暖下身呀！',
+    dayOfText: '今日係冬至，「冬大過年」！記得早啲返屋企同家人或室友食碗熱湯圓、食餐暖笠笠嘅團圓飯呀 🍲',
   },
   {
     date: '2026-12-24',
     name: '平安夜',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '今晚係平安夜！出門睇燈飾或者倒數記得著夠衫，返到公寓注意放輕腳步照顧早睡嘅室友呀～',
+    dayOfText: '今晚係平安夜 🎄 出門睇燈飾記得著夠保暖外套，返到公寓亦請放輕腳步照顧早睡嘅室友喔！',
   },
   {
     date: '2026-12-25',
@@ -107,17 +105,16 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'festive',
     isLongBreak: true,
-    dayOfGreeting: 'Merry Christmas 聖誕快樂！祝你喺香港度過一個溫暖開心嘅聖誕假期！',
+    dayOfText: 'Merry Christmas 聖誕快樂 🎅！祝你喺香港度過一個溫馨愉快嘅聖誕假期！',
   },
   {
     date: '2026-12-31',
     name: '除夕跨年夜',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '今晚就係跨年夜啦！去維港睇煙花人多擠迫，記得保管好隨身財物，預祝新一年順順利利！',
+    dayOfText: '今晚就係跨年夜啦 ✨ 出門倒數人多擠迫，記得看管好隨身財物，預祝新一年萬事勝意！',
   },
-
-  // --- 2027 全年（對齊香港政府公眾假期） ---
+  // 2027 全年法定假期與重要節慶
   {
     date: '2027-01-01',
     endDate: '2027-01-03',
@@ -125,14 +122,14 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'festive',
     isLongBreak: true,
-    dayOfGreeting: '2027 新年快樂！新一年佳寓繼續陪你喺香港安心生活、學業事業步步高陞！',
+    dayOfText: 'Happy New Year 2027 新年快樂 🎉！新一年佳寓繼續陪你喺香港安心生活、學業事業步步高陞！',
   },
   {
     date: '2027-02-05',
-    name: '農曆年廿九除夕',
+    name: '年廿九團年除夕',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '今日係年廿九團年日！如果返鄉過年離開公寓，出門前務必確認鎖好門窗、關晒冷氣同非必要電源呀！',
+    dayOfText: '今日係年廿九除夕！如返鄉過年離開公寓，出門前務必鎖緊門窗、關妥冷氣熱水爐同清走雪櫃易壞食物呀 🧧',
   },
   {
     date: '2027-02-06',
@@ -141,21 +138,21 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'festive',
     isLongBreak: true,
-    dayOfGreeting: '恭喜發財！祝你羊年大吉、身體健康、學業進步、萬事勝意！',
+    dayOfText: '恭喜發財 🧧！Buddy 祝你新一年身體健康、學業進步、心想事成！',
   },
   {
     date: '2027-02-14',
     name: '情人節',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '情人節快樂！祝你今日甜甜蜜蜜，擁有好心情！',
+    dayOfText: '情人節快樂 💐！無論同另一半定好朋友一齊過，祝你今日甜甜蜜蜜、心情靚靚！',
   },
   {
     date: '2027-02-20',
     name: '元宵節',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '元宵節快樂！今晚記得食碗湯圓，祝新學期同工作都圓圓滿滿！',
+    dayOfText: '元宵節快樂 🏮！今晚食碗湯圓，祝新學期同工作都圓圓滿滿！',
   },
   {
     date: '2027-03-26',
@@ -164,7 +161,7 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'festive',
     isLongBreak: true,
-    dayOfGreeting: '復活節假期愉快！難得四日連假，好好放鬆叉足電！',
+    dayOfText: '復活節四日長假愉快 🐣！難得連假好好休息叉電，出遠門前記得檢查房間窗戶同電源呀！',
   },
   {
     date: '2027-04-05',
@@ -172,49 +169,49 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'solemn',
     isLongBreak: true,
-    dayOfGreeting: '今日係清明節公眾假期，外出掃墓或郊遊人流較多，請預留交通時間，出門前亦記得關好房間門窗呀。',
+    dayOfText: '今日係清明節公眾假期，外出掃墓或郊遊人流較多，請預留交通時間，出門前亦記得關好房間窗戶防陣雨。',
   },
   {
     date: '2027-05-01',
     name: '勞動節',
     type: 'statutory',
     tone: 'festive',
-    dayOfGreeting: '五一勞動節假期愉快！平日忙於返工返學辛苦晒，今日好好休息一下啦！',
+    dayOfText: '五一勞動節假期愉快 ✨！平日返工返學辛苦晒，今日好好放鬆休息一下啦！',
   },
   {
     date: '2027-05-09',
     name: '母親節',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '今日係母親節！就算喺香港讀書或工作幾忙，都記得打個電話或者發個訊息同媽媽講聲母親節快樂呀！',
+    dayOfText: '今日係母親節 🌷！喺香港讀書或工作再忙，都記得打個電話同媽媽講聲母親節快樂呀！',
   },
   {
     date: '2027-05-13',
     name: '佛誕假期',
     type: 'statutory',
     tone: 'festive',
-    dayOfGreeting: '今日係佛誕公眾假期（亦係長洲太平清醮）！如去離島睇飄色搶包山，記得提早搭船同做好防曬補水呀！',
+    dayOfText: '今日係佛誕公眾假期！如果去長洲睇飄色太平清醮，天氣熱記得帶夠水同做好防曬呀 ☀️',
   },
   {
     date: '2027-06-09',
     name: '端午節',
     type: 'statutory',
     tone: 'festive',
-    dayOfGreeting: '端午安康！今日放假去睇龍舟或者留喺屋企食糉之餘，天氣炎熱記得多飲水防中暑呀！',
+    dayOfText: '端午安康 🚣！今日食糉或者去海邊睇龍舟之餘，記得多補充水份防中暑呀！',
   },
   {
     date: '2027-06-20',
     name: '父親節',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '今日係父親節！記得抽空問候一下屋企人，同爸爸講聲父親節快樂呀！',
+    dayOfText: '今日係父親節 💙！記得抽空發個訊息或者打個電話問候爸爸呀！',
   },
   {
     date: '2027-07-01',
     name: '特區成立紀念日',
     type: 'statutory',
     tone: 'festive',
-    dayOfGreeting: '七一公眾假期愉快！祝你有個輕鬆寫意嘅休息日！',
+    dayOfText: '七一公眾假期愉快！祝你有個輕鬆寫意嘅休息日 🌟',
   },
   {
     date: '2027-09-15',
@@ -222,7 +219,7 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     name: '中秋節',
     type: 'statutory',
     tone: 'festive',
-    dayOfGreeting: '中秋節快樂！人月兩團圓，食月餅賞月之餘，如喺香港獨自求學打拼，佳寓就係你最溫暖嘅港灣！',
+    dayOfText: '中秋節快樂 🌕！人月兩團圓，食月餅賞月之餘，佳寓永遠係你喺香港最溫暖嘅家！',
   },
   {
     date: '2027-10-01',
@@ -231,7 +228,7 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'festive',
     isLongBreak: true,
-    dayOfGreeting: '十一國慶連假愉快！秋高氣爽最適合出門走走，享受美好長週末！',
+    dayOfText: '十一國慶長週末愉快 🎉！秋高氣爽最適合出門走走放鬆心情！',
   },
   {
     date: '2027-10-08',
@@ -240,14 +237,14 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'solemn',
     isLongBreak: true,
-    dayOfGreeting: '今日係重陽節公眾假期，秋高氣爽適合登高行山；山野風大乾燥記得帶夠飲用水，離開公寓前亦請關妥門窗電源。',
+    dayOfText: '今日係重陽節公眾假期，秋日登高行山風大乾燥，記得帶夠飲用水，離開公寓亦請關妥門窗電源。',
   },
   {
     date: '2027-12-22',
     name: '冬至',
     type: 'festival',
     tone: 'festive',
-    dayOfGreeting: '冬至快樂！「冬大過年」，今晚記得早啲收工收學食餐暖笠笠嘅團圓飯！',
+    dayOfText: '冬至快樂 🍲！「冬大過年」，今晚記得早啲收工收學食餐暖笠笠嘅團圓飯！',
   },
   {
     date: '2027-12-25',
@@ -256,21 +253,21 @@ const HK_CALENDAR_EVENTS: CalendarEvent[] = [
     type: 'statutory',
     tone: 'festive',
     isLongBreak: true,
-    dayOfGreeting: 'Merry Christmas 聖誕快樂！祝你有個溫馨難忘嘅聖誕長週末！',
+    dayOfText: 'Merry Christmas 聖誕快樂 🎄！祝你有個溫馨難忘嘅聖誕長假期！',
   },
 ];
 
 // ============================================================================
-// 3. 香港天文台 (HKO) 開放數據抓取與 15 分鐘前端快取
+// 3. 香港天文台 (HKO) API 抓取與 15 分鐘快取
 // ============================================================================
-const WEATHER_CACHE_KEY = 'pl_buddy_hko_weather_v1';
-const WEATHER_CACHE_TTL_MS = 15 * 60 * 1000; // 15 分鐘快取
+const HKO_CACHE_KEY = 'pl_buddy_hko_v2';
+const HKO_TTL_MS = 15 * 60 * 1000;
 
-async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<any> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function fetchJsonWithTimeout(url: string, timeoutMs = 5000): Promise<any> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
+    const res = await fetch(url, { signal: ctrl.signal, cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   } finally {
@@ -281,68 +278,62 @@ async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<any> {
 export async function fetchHKWeatherSnapshot(): Promise<HKWeatherSnapshot | null> {
   if (typeof window === 'undefined') return null;
 
-  // 1. 優先讀取 sessionStorage 快取，減少 API 呼叫並加速首頁切換
   try {
-    const raw = sessionStorage.getItem(WEATHER_CACHE_KEY);
-    if (raw) {
-      const cached: HKWeatherSnapshot = JSON.parse(raw);
-      if (Date.now() - cached.updatedAt < WEATHER_CACHE_TTL_MS) {
-        return cached;
-      }
+    const cachedRaw = sessionStorage.getItem(HKO_CACHE_KEY);
+    if (cachedRaw) {
+      const parsed: HKWeatherSnapshot = JSON.parse(cachedRaw);
+      if (Date.now() - parsed.updatedAt < HKO_TTL_MS) return parsed;
     }
   } catch {
-    // 忽略隱私模式 storage 讀取限制
+    // ignore storage restriction
   }
 
-  // 2. 並行拉取天文台即時報告 (rhrread)、警告摘要 (warnsum) 與九天預報 (fnd)
   try {
     const base = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php';
-    const [rhrRes, warnRes, fndRes] = await Promise.allSettled([
-      fetchWithTimeout(`${base}?dataType=rhrread&lang=tc`),
-      fetchWithTimeout(`${base}?dataType=warnsum&lang=tc`),
-      fetchWithTimeout(`${base}?dataType=fnd&lang=tc`),
+    const [rhr, warn, fnd] = await Promise.allSettled([
+      fetchJsonWithTimeout(`${base}?dataType=rhrread&lang=tc`),
+      fetchJsonWithTimeout(`${base}?dataType=warnsum&lang=tc`),
+      fetchJsonWithTimeout(`${base}?dataType=fnd&lang=tc`),
     ]);
 
     let temp: number | null = null;
     let humidity: number | null = null;
 
-    if (rhrRes.status === 'fulfilled' && rhrRes.value) {
-      const tList = rhrRes.value?.temperature?.data;
-      if (Array.isArray(tList) && tList.length > 0) {
-        const hkoStation = tList.find((d: any) => d.place === '香港天文台') || tList[0];
-        if (typeof hkoStation?.value === 'number') temp = hkoStation.value;
+    if (rhr.status === 'fulfilled' && rhr.value) {
+      const tArr = rhr.value?.temperature?.data;
+      if (Array.isArray(tArr) && tArr.length > 0) {
+        const st = tArr.find((x: any) => x.place === '香港天文台') || tArr[0];
+        if (typeof st?.value === 'number') temp = st.value;
       }
-      const hList = rhrRes.value?.humidity?.data;
-      if (Array.isArray(hList) && hList.length > 0 && typeof hList[0]?.value === 'number') {
-        humidity = hList[0].value;
+      const hArr = rhr.value?.humidity?.data;
+      if (Array.isArray(hArr) && hArr.length > 0 && typeof hArr[0]?.value === 'number') {
+        humidity = hArr[0].value;
       }
     }
 
     const activeWarnings: string[] = [];
     const warningCodes: string[] = [];
-    if (warnRes.status === 'fulfilled' && warnRes.value && typeof warnRes.value === 'object') {
-      Object.values(warnRes.value).forEach((w: any) => {
-        // 過濾已取消 (CANCEL) 之過期信號
+    if (warn.status === 'fulfilled' && warn.value && typeof warn.value === 'object') {
+      Object.values(warn.value).forEach((w: any) => {
         if (w && w.name && w.actionCode !== 'CANCEL') {
-          activeWarnings.push(w.subtype ? `${w.name} (${w.subtype})` : w.name);
+          activeWarnings.push(w.subtype ? `${w.name}(${w.subtype})` : w.name);
           if (w.code) warningCodes.push(String(w.code));
         }
       });
     }
 
     const forecasts: DayForecastSummary[] = [];
-    if (fndRes.status === 'fulfilled' && Array.isArray(fndRes.value?.weatherForecast)) {
-      fndRes.value.weatherForecast.slice(0, 3).forEach((item: any) => {
-        const rawDate = String(item.forecastDate || '');
-        const dateStr =
-          rawDate.length === 8 ? `${rawDate.slice(4, 6)}/${rawDate.slice(6, 8)}` : rawDate;
+    if (fnd.status === 'fulfilled' && Array.isArray(fnd.value?.weatherForecast)) {
+      fnd.value.weatherForecast.slice(0, 3).forEach((d: any) => {
+        const raw = String(d.forecastDate || '');
+        const dateStr = raw.length === 8 ? `${raw.slice(4, 6)}/${raw.slice(6, 8)}` : raw;
         forecasts.push({
           dateStr,
-          week: item.week || '',
-          minTemp: Number(item.forecastMintemp?.value ?? 20),
-          maxTemp: Number(item.forecastMaxtemp?.value ?? 25),
-          psr: String(item.PSR || '低'),
-          desc: String(item.forecastWeather || ''),
+          week: String(d.week || ''),
+          minTemp: Number(d.forecastMintemp?.value ?? 18),
+          maxTemp: Number(d.forecastMaxtemp?.value ?? 24),
+          psr: String(d.PSR || '低'),
+          desc: String(d.forecastWeather || ''),
         });
       });
     }
@@ -357,9 +348,9 @@ export async function fetchHKWeatherSnapshot(): Promise<HKWeatherSnapshot | null
     };
 
     try {
-      sessionStorage.setItem(WEATHER_CACHE_KEY, JSON.stringify(snapshot));
+      sessionStorage.setItem(HKO_CACHE_KEY, JSON.stringify(snapshot));
     } catch {
-      // 忽略寫入限制
+      // ignore
     }
     return snapshot;
   } catch {
@@ -368,117 +359,106 @@ export async function fetchHKWeatherSnapshot(): Promise<HKWeatherSnapshot | null
 }
 
 // ============================================================================
-// 4. 核心關懷訊息生成器（融合天氣、節假日、學校假期與時段）
+// 4. 生成首頁與全站主動關懷訊息隊列
 // ============================================================================
-export function buildSmartBuddyMessages(
+export function buildBuddyCareQueue(
   weather: HKWeatherSnapshot | null,
   customAnnouncement?: string | null
-): BuddyMessage[] {
+): BuddyCareMessage[] {
   const { month, day, hour, isoDate } = getHKDateParts();
-  const list: BuddyMessage[] = [];
+  const queue: BuddyCareMessage[] = [];
 
-  // --- [可選] 後台管理員置頂公告 ---
+  // 0. 後台 settings/general 自訂公告覆寫
   if (customAnnouncement?.trim()) {
-    list.push({
-      id: 'admin-broadcast',
+    queue.push({
+      id: 'admin-announcement',
       category: 'warning',
       priority: 0,
-      badge: '佳寓特別提醒',
+      badge: '佳寓管家公告',
       text: customAnnouncement.trim(),
+      expression: 'curious',
     });
   }
 
-  // --- A. 惡劣天氣即時警告（P0 最高優先級） ---
+  // 1. 天文台即時天氣警告（颱風 / 暴雨 / 雷暴 / 寒冷 / 酷熱）
   if (weather && weather.activeWarnings.length > 0) {
     const codes = weather.warningCodes.join(',');
     const names = weather.activeWarnings.join('、');
 
-    if (/TC8|TC9|TC10/.test(codes)) {
-      list.push({
-        id: 'warn-typhoon-high',
+    if (/TC8|TC9|TC10|WRAINR|WRAINB/.test(codes)) {
+      queue.push({
+        id: 'warn-severe',
         category: 'warning',
         priority: 1,
-        badge: '颱風安全警報',
-        text: `天文台現正發出${names}！請留在室內安全地方，切勿靠近窗戶，並確認房間窗門已鎖緊及遠離拖板電源。`,
-      });
-    } else if (/WRAINR|WRAINB/.test(codes)) {
-      list.push({
-        id: 'warn-rain-severe',
-        category: 'warning',
-        priority: 1,
-        badge: '暴雨安全提醒',
-        text: `${names}現正生效！路面可能有水浸或交通延誤，請暫留安全室內，並記得檢查房間窗戶是否已關緊防雨水撇入。`,
-      });
-    } else if (/TC1|TC3|WRAINA|WTS/.test(codes)) {
-      list.push({
-        id: 'warn-rain-wind',
-        category: 'warning',
-        priority: 2,
-        badge: '天文台天氣提醒',
-        text: `現正生效：${names}。出門記得帶備雨具，離開公寓前務必順手關好窗戶呀！`,
+        badge: '惡劣天氣安全警報',
+        text: `天文台現正發出${names} ⚠️ 請留在安全室內，務必檢查房間窗戶已鎖緊防風雨撇入，並讓拖板遠離窗邊！`,
+        expression: 'curious',
+        quickAsk: '惡劣天氣睇房點安排？',
       });
     } else {
-      list.push({
+      queue.push({
         id: 'warn-general',
         category: 'warning',
-        priority: 3,
-        badge: '今日天氣提示',
-        text: `天文台提示：${names}現正生效。出門返學或睇樓記得留意最新天氣變化，照顧好自己呀！`,
+        priority: 2,
+        badge: '天文台即時提示',
+        text: `天文台提示：${names}現正生效 🌦️ 出門記得留意天氣變化，離開房間前順手關好窗戶同電器呀！`,
+        expression: 'curious',
+        quickAsk: '未來幾日香港天氣點樣？',
       });
     }
   }
 
-  // --- B. 法定假期前後 & 重大節日祝福（P1） ---
-  for (const ev of HK_CALENDAR_EVENTS) {
-    const startDiff = diffDaysFromToday(ev.date, isoDate);
-    const endIso = ev.endDate || ev.date;
-    const endDiff = diffDaysFromToday(endIso, isoDate);
+  // 2. 法定假期前後 & 重大節日祝福
+  for (const ev of HK_EVENTS) {
+    const startDiff = diffDays(ev.date, isoDate);
+    const endDiff = diffDays(ev.endDate || ev.date, isoDate);
 
-    // 1) 節假日當天（或連假期間）
     if (startDiff <= 0 && endDiff >= 0) {
-      list.push({
-        id: `hol-day-${ev.date}`,
+      queue.push({
+        id: `hol-now-${ev.date}`,
         category: 'holiday',
-        priority: 4,
-        badge: ev.tone === 'festive' ? `${ev.name}祝福` : `${ev.name}溫馨提示`,
-        text: ev.dayOfGreeting,
+        priority: 3,
+        badge: ev.tone === 'festive' ? `${ev.name}祝福` : `${ev.name}出行提示`,
+        text: ev.dayOfText,
+        expression: ev.tone === 'festive' ? 'celebration' : 'default',
+        quickAsk: '假期期間可以預約睇房嗎？',
       });
       break;
     }
 
-    // 2) 法定假期／長假前 1~3 天：出遊與離宿安全提醒
     if (startDiff >= 1 && startDiff <= 3) {
-      const daysLabel = startDiff === 1 ? '聽日' : `仲有 ${startDiff} 日`;
-      const travelTip = ev.isLongBreak
-        ? '如果打算離港去旅行或返鄉，出門前記得關緊門窗、關晒冷氣同非必要電源，並清走雪櫃易壞食物呀！'
+      const whenStr = startDiff === 1 ? '聽日' : `仲有 ${startDiff} 日`;
+      const tip = ev.isLongBreak
+        ? '如打算離港旅行或返鄉，離宿前記得鎖好門窗、關冷氣熱水爐同清走雪櫃易壞食物呀！'
         : ev.tone === 'festive'
-        ? '預祝你節日愉快，記得提早安排好假期行程呀！'
-        : '放假外出記得留意交通安排，出門前順手關好房間窗戶同電器呀。';
-
-      list.push({
+        ? '預祝你節日愉快，記得提早安排好聚會同休息行程呀 ✨'
+        : '放假外出請預留交通時間，出門前亦記得關妥房間窗戶。';
+      queue.push({
         id: `hol-pre-${ev.date}`,
         category: 'holiday',
-        priority: 5,
-        badge: '假期前夕提醒',
-        text: `${daysLabel}就係${ev.name}啦！${travelTip}`,
+        priority: 4,
+        badge: '節假日前夕提醒',
+        text: `${whenStr}就係${ev.name}啦！${tip}`,
+        expression: ev.tone === 'festive' ? 'celebration' : 'curious',
+        quickAsk: '離港放假房間要注意咩？',
       });
       break;
     }
 
-    // 3) 連假結束後第 1 天：收假返學／返工打氣
     if (endDiff === -1 && ev.type === 'statutory') {
-      list.push({
+      queue.push({
         id: `hol-post-${ev.date}`,
         category: 'holiday',
         priority: 7,
-        badge: '收假加油站',
-        text: `${ev.name}完咗返學返工第一日，叉滿電未？飲杯咖啡提提神，新一個週期一齊加油！`,
+        badge: '收假打氣站',
+        text: `${ev.name}完咗返學返工第一日，叉滿電未？飲杯熱飲提提神，Buddy 陪你一齊加油 ☕！`,
+        expression: 'default',
       });
       break;
     }
   }
 
-  // --- C. 即時溫濕度與未來 3 天天氣生活關懷（P2） ---
+  // 3. 即時與未來 3 日天氣日常活動提醒（帶傘、落雨關窗、降溫添衣、潮濕抽濕）
   if (weather) {
     const f0 = weather.forecasts[0];
     const f1 = weather.forecasts[1];
@@ -486,148 +466,249 @@ export function buildSmartBuddyMessages(
       (f) => f.psr === '高' || f.psr === '中高' || /雨|雷暴/.test(f.desc)
     );
 
-    // 1) 降雨預警：提醒帶傘 + 關窗防撇雨
     if (rainyDays.length > 0) {
-      const isTomorrowRain = f0 && (f0.psr === '高' || f0.psr === '中高' || /雨/.test(f0.desc));
-      list.push({
+      const tomorrowRain = f0 && (f0.psr === '高' || f0.psr === '中高' || /雨/.test(f0.desc));
+      queue.push({
         id: 'wx-rain-window',
         category: 'weather',
-        priority: 6,
-        badge: '出門帶傘 · 關窗提醒',
-        text: isTomorrowRain
-          ? `天文台預測短期內有雨（${f0.week}：${f0.desc}）。出門記得帶把遮，離開房間前千祈記得關好窗戶，免得雨水撇入整濕床鋪呀！`
-          : `未來幾日（${rainyDays[0].week}起）天氣轉為有雨，呢兩日趁好天可以洗曬衣物，出門亦記得留意關窗呀！`,
+        priority: 5,
+        badge: '出門帶遮 · 關窗提醒',
+        text: tomorrowRain
+          ? `預測短期內有雨（${f0.week}：${f0.desc}）☔ 出門返學或睇樓記得帶遮，離開房間千祈記得關好窗戶防雨水撇濕床鋪呀！`
+          : `未來幾日（${rainyDays[0].week}起）轉為有雨 🌦️ 趁今日天氣尚可記得洗曬衣物，出門亦要養成關窗好習慣喔！`,
+        expression: 'curious',
+        quickAsk: '未來幾日香港天氣點樣？',
       });
     }
 
-    // 2) 未來幾天氣溫急降或寒冷提醒
     const minUpcoming = weather.forecasts.reduce(
       (min, f) => Math.min(min, f.minTemp),
-      weather.temp ?? 25
+      weather.temp ?? 22
     );
-    const tempDrop =
-      weather.temp !== null && f1 ? weather.temp - f1.minTemp : 0;
+    const drop = weather.temp !== null && f1 ? weather.temp - f1.minTemp : 0;
 
-    if (minUpcoming <= 14 || tempDrop >= 5) {
-      list.push({
-        id: 'wx-cold-care',
+    if (minUpcoming <= 15 || drop >= 5) {
+      queue.push({
+        id: 'wx-cold',
         category: 'weather',
-        priority: 6,
-        badge: '降溫保暖提醒',
-        text: `未來幾日氣溫會降至約 ${minUpcoming}°C，早晚溫差大！出門記得帶件保暖外套，夜晚訓覺小心著涼呀。`,
+        priority: 5,
+        badge: '降溫添衣提醒',
+        text: `未來幾日最低氣溫約 ${minUpcoming}°C 🧥 早晚溫差較大，出門記得帶件保暖外套，夜晚訓覺小心著涼呀！`,
+        expression: 'curious',
+        quickAsk: '未來幾日香港天氣點樣？',
       });
     } else if ((weather.temp !== null && weather.temp >= 32) || (f0 && f0.maxTemp >= 33)) {
-      list.push({
-        id: 'wx-hot-care',
+      queue.push({
+        id: 'wx-hot',
         category: 'weather',
-        priority: 8,
+        priority: 6,
         badge: '防曬補水提醒',
-        text: `今日天氣相當炎熱（最高約 ${f0?.maxTemp ?? weather.temp}°C），出門睇樓或返學記得做好防曬同多飲水！`,
+        text: `天氣相當炎熱（最高約 ${f0?.maxTemp ?? weather.temp}°C）☀️ 出門睇樓或返學記得搽防曬同多飲水呀！`,
+        expression: 'default',
       });
     }
 
-    // 3) 香港特色濕度提醒：回南天抽濕 vs 秋冬乾燥防火
     if (weather.humidity !== null && weather.humidity >= 88) {
-      list.push({
-        id: 'wx-humid-care',
+      queue.push({
+        id: 'wx-humid',
+        category: 'weather',
+        priority: 6,
+        badge: '回南天抽濕貼士',
+        text: `今日香港濕度高達 ${weather.humidity}% 💧 記得關緊向南窗戶並開抽濕或冷氣 Dry Mode，防地板濕滑同衣物發霉！`,
+        expression: 'curious',
+      });
+    } else if (weather.humidity !== null && weather.humidity <= 52) {
+      queue.push({
+        id: 'wx-dry',
         category: 'weather',
         priority: 8,
-        badge: '潮濕防霉貼士',
-        text: `今日相對濕度高達 ${weather.humidity}%！建議關緊向南窗戶並開抽濕或冷氣除濕模式，防地板濕滑同衣物發霉呀。`,
-      });
-    } else if (weather.humidity !== null && weather.humidity <= 50) {
-      list.push({
-        id: 'wx-dry-care',
-        category: 'weather',
-        priority: 9,
         badge: '乾燥補水貼士',
-        text: `現時空氣比較乾燥（濕度 ${weather.humidity}%），記得多飲溫水潤喉護膚，離開房間亦請關妥電器電源。`,
+        text: `現時空氣較乾燥（濕度 ${weather.humidity}%），記得多飲溫水潤喉，出門前亦請確認關妥房間電器電源。`,
+        expression: 'default',
       });
     }
   }
 
-  // --- D. 香港高校學期與學校假期前後關懷（P3） ---
+  // 4. 香港高校學期與學校假期前後關懷
   if ((month === 12 && day >= 10) || (month === 1 && day <= 7)) {
-    list.push({
+    queue.push({
       id: 'school-winter-break',
       category: 'school',
-      priority: 8,
+      priority: 6,
       badge: '大學寒假貼士',
-      text: '踏入大學寒假季，恭喜考完 Final 嘅同學！如寒假返內地或去旅行，離宿前請倒清廚餘防蟲、關妥水電門窗；想搵春季學期靚房亦歡迎隨時諮詢我哋！',
-      ctaText: '預約睇房諮詢',
-      ctaHref: '#contact',
+      text: '踏入大學寒假季 🎓 恭喜考完 Final！如返鄉或去旅行超過一星期，離宿前記得倒清廚餘、關緊門窗水電；搵春季靚房亦歡迎隨時問我！',
+      expression: 'celebration',
+      quickAsk: '寒假離港房間要注意咩？',
     });
   } else if (month === 1 && day >= 8 && day <= 22) {
-    list.push({
-      id: 'school-sem2-start',
+    queue.push({
+      id: 'school-sem2',
       category: 'school',
-      priority: 8,
+      priority: 6,
       badge: 'Sem 2 開學打氣',
-      text: '歡迎返港迎接 Semester 2 新學期！祝各位同學新學期選科順利、GPA 爆燈！',
+      text: '歡迎返港迎接 Semester 2 新學期 📚！祝各位同學 Add/Drop 順利、新學期 GPA 爆燈！',
+      expression: 'celebration',
     });
   } else if ((month === 4 && day >= 20) || (month === 5 && day <= 18)) {
-    list.push({
-      id: 'school-spring-finals',
+    queue.push({
+      id: 'school-finals',
       category: 'school',
-      priority: 8,
-      badge: 'Final 溫書加油',
-      text: '正值大學 Final Exam 衝刺期，溫書還溫書，記得保持作息同營養均衡，佳寓祝你科科過關攞靚 Grade！',
+      priority: 6,
+      badge: 'Final 衝刺加油',
+      text: '正值大學 Final Exam 溫書期 ✍️ 捱夜溫書記得注意作息同補充營養，Buddy 祝你科科過關攞靚 Grade！',
+      expression: 'default',
     });
   } else if ((month === 5 && day >= 19) || month === 6 || month === 7 || (month === 8 && day <= 15)) {
-    list.push({
-      id: 'school-summer-intake',
+    queue.push({
+      id: 'school-summer',
       category: 'school',
-      priority: 8,
-      badge: '暑期與新生搵房季',
-      text: '暑假同秋季入學搵房旺季到啦！熱門大學生活圈房源流轉快，睇啱心水房型記得提早預約視訊或實地睇樓呀！',
-      ctaText: '瀏覽精選房源',
-      ctaHref: '#properties',
+      priority: 6,
+      badge: '暑期及新生搵房季',
+      text: '暑假同 9 月入學搵房旺季到啦 🏠 熱門大學圈房源流轉好快，睇啱心水屋苑記得提早同我預約線上或實地睇房！',
+      expression: 'curious',
+      quickAsk: '推薦近大學的房源',
     });
   } else if ((month === 8 && day >= 16) || (month === 9 && day <= 12)) {
-    list.push({
-      id: 'school-sem1-welcome',
+    queue.push({
+      id: 'school-welcome',
       category: 'school',
-      priority: 8,
-      badge: '開學迎新季',
-      text: '歡迎來到香港展開新學年！初到貴境記得盡快辦理香港身份證同學生八達通，有任何住宿疑問隨時搵佳寓團隊幫手！',
+      priority: 6,
+      badge: '新生開學迎新季',
+      text: '歡迎來到香港展開新學年 🎉 初到香港記得盡快辦理身份證同學生八達通，有任何住宿生活問題隨時點我幫手！',
+      expression: 'celebration',
     });
   }
 
-  // --- E. 全天候時段日常問候（保底問候，確保任何時刻皆有溫度） ---
-  const tempTag = weather?.temp !== null && weather?.temp !== undefined ? `（香港現時 ${weather.temp}°C）` : '';
+  // 5. 早午晚時段日常問候（全天候保底）
+  const tempInfo =
+    weather?.temp !== null && weather?.temp !== undefined ? `（香港現時 ${weather.temp}°C）` : '';
+
   if (hour >= 6 && hour < 12) {
-    list.push({
+    queue.push({
       id: 'greet-morning',
       category: 'greeting',
-      priority: 10,
+      priority: 9,
       badge: '早安問候',
-      text: `早晨呀${tempTag}！食咗早餐未？今日無論返學、返工定係搵緊香港理想新居，祝你精神奕奕、順順利利！`,
+      text: `早晨呀${tempInfo} ☀️ 食咗早餐未？今日無論返學返工定係睇緊香港理想新居，祝你精神奕奕、順順利利！`,
+      expression: 'default',
     });
   } else if (hour >= 12 && hour < 18) {
-    list.push({
+    queue.push({
       id: 'greet-afternoon',
       category: 'greeting',
-      priority: 10,
+      priority: 9,
       badge: '午安問候',
-      text: `午安呀${tempTag}！歡迎來到佳寓 PrimeLiving，慢慢睇下邊個大學或通勤生活圈最啱你心水，有需要隨時叫我！`,
+      text: `午安呀${tempInfo} 🧡 歡迎來到佳寓 PrimeLiving！想搵近邊間大學或者港鐵站嘅房源？隨時點我幫你篩選～`,
+      expression: 'default',
     });
   } else if (hour >= 18 && hour < 23) {
-    list.push({
+    queue.push({
       id: 'greet-evening',
       category: 'greeting',
-      priority: 10,
+      priority: 9,
       badge: '晚安問候',
-      text: `晚上好${tempTag}！忙完一日辛苦晒啦，放慢腳步輕鬆瀏覽下我哋嘅星級理想家啦～`,
+      text: `晚上好${tempInfo} 🌙 忙完一日辛苦晒啦！慢慢睇下我哋嘅生活圈百科同精選靚房，有問題隨時問我喔～`,
+      expression: 'default',
     });
   } else {
-    list.push({
-      id: 'greet-latenight',
+    queue.push({
+      id: 'greet-night',
       category: 'greeting',
-      priority: 10,
+      priority: 9,
       badge: '深夜溫馨關懷',
-      text: `夜深啦${tempTag}，仲未訓呀？睇完心水房源記得早啲休息養足精神，聽日再預約我哋專人帶你睇樓啦！`,
+      text: `夜深啦${tempInfo} 🌟 仲未訓呀？睇完心水房源記得早啲休息養足精神，聽日再預約我哋管家帶你睇樓啦！`,
+      expression: 'default',
     });
   }
 
-  return list.sort((a, b) => a.priority - b.priority);
+  return queue.sort((a, b) => a.priority - b.priority);
+}
+
+// ============================================================================
+// 5. 對話視窗本地智能回覆引擎（支援天氣預報、離港關窗清單、租務 FAQ）
+// ============================================================================
+export function generateBuddySmartReply(
+  userText: string,
+  pathname: string,
+  weather: HKWeatherSnapshot | null
+): { reply: string; expression: 'default' | 'curious' | 'celebration' | 'confused' } {
+  const q = userText.trim().toLowerCase();
+
+  // 1) 天氣、帶傘、關窗相關提問
+  if (/天氣|氣溫|幾度|落雨|下雨|帶遮|帶傘|關窗|濕度|颱風|風球/.test(q)) {
+    if (weather && weather.temp !== null) {
+      const warnPart =
+        weather.activeWarnings.length > 0
+          ? `⚠️ 現正生效警告：${weather.activeWarnings.join('、')}。\n`
+          : '';
+      const fLines = weather.forecasts
+        .map((f) => `• ${f.dateStr}(${f.week})：${f.minTemp}–${f.maxTemp}°C，降雨率${f.psr}（${f.desc}）`)
+        .join('\n');
+      return {
+        expression: 'curious',
+        reply: `${warnPart}香港現時氣溫 ${weather.temp}°C${
+          weather.humidity !== null ? `、相對濕度 ${weather.humidity}%` : ''
+        }。\n\n📅 未來 3 日天文台預報：\n${fLines}\n\n💡 Buddy 小貼士：出門睇房或返學前，記得順手關好房間窗戶同冷氣電源呀！`,
+      };
+    }
+    return {
+      expression: 'default',
+      reply: '香港近期早晚溫差較大且偶有陣雨，出門記得帶備雨具同薄外套，離開房間前亦務必關緊窗戶呀 🌦️',
+    };
+  }
+
+  // 2) 假期、寒暑假離港房間安全清單
+  if (/假期|放假|寒假|暑假|離港|返鄉|旅行|注意咩|關電/.test(q)) {
+    return {
+      expression: 'curious',
+      reply:
+        '長假或寒暑假離港前，記得做好呢 4 步安心清單 ✅：\n1️⃣ 鎖緊房間窗戶及大門（防突發暴雨撇入室內）\n2️⃣ 關閉冷氣、熱水爐及拔除非必要拖板電源\n3️⃣ 清空雪櫃內易過期食物並將廚餘倒至樓層垃圾房（防潮濕生蟲）\n4️⃣ 如離港超過 1 個月，記得微信通知專屬管家幫手留意單位安全！\n\n假期期間我哋線上客服亦接受預約睇房諮詢喔 🧡',
+    };
+  }
+
+  // 3) 租金、水電網、押金、拎包入住 FAQ
+  if (/水電|包唔包|押金|按金|拎包|傢俬|家具|清潔|管理費/.test(q)) {
+    return {
+      expression: 'default',
+      reply:
+        '佳寓官方直營房源全部支援「拎包入住」🏠：\n• 配備齊全傢俬家電（床、書桌、衣櫃、冷氣、洗衣機、雪櫃及免費 Wi-Fi）\n• 每月至少 4 次公共空間專業上門清潔\n• 標準押金為 2 個月；屋苑管理費及差餉由業主承擔，水電煤設有清晰透明包乾補貼機制！想了解邊個屋苑嘅具體報價？',
+    };
+  }
+
+  // 4) 大學通勤與選房推薦
+  if (/中大|教大|城大|浸大|理大|港大|科|大學|推薦|預算|空房/.test(q)) {
+    return {
+      expression: 'celebration',
+      reply:
+        '幫你快速配對熱門大學生活圈 🚇：\n• 中大 / 城大 / 浸大：首選【大圍名城 / 柏傲莊】或【沙田 / 火炭御龍山】\n• 教大 / 中大：高性價比首選【大埔太湖花園 / 大埔中心 / 新達廣場】\n• 理大 / 城大：【紅磡曦匯】及東鐵沿線直達\n\n你可以直接去「精選房源」按大學篩選，或者留低預算同起租期，管家即刻發實拍影片俾你！',
+    };
+  }
+
+  // 5) 預約看房、簽約、付款、報修
+  if (/預約|看房|睇房|睇樓|簽約|流程|付款|帳單|維修|報修|客服/.test(q)) {
+    return {
+      expression: 'default',
+      reply:
+        '你可以透過頁面右上角「預約諮詢」聯絡真人專屬管家（支援實地睇樓或高清視訊睇房）✨ 如你係現有住戶需要查帳單或報修，可點擊導航欄「租客入口」登入辦理！',
+    };
+  }
+
+  // 6) 異常或感謝情緒識別（保留原版微互動）
+  if (/錯|失敗|問題|怪|不能/.test(q)) {
+    return {
+      expression: 'confused',
+      reply: '咦？好像遇到一點狀況，別擔心！請告訴我具體細節，或者點擊右上角「預約諮詢」聯絡真人客服馬上幫您排查 🔍',
+    };
+  }
+  if (/謝|讚|好|成功|完成|早安|午安|晚安|早晨|哈囉|hi|hello/.test(q)) {
+    return {
+      expression: 'celebration',
+      reply: '太棒啦！很高興能陪你喺香港生活同搵理想新居 🎉 有任何天氣、生活或租房問題隨時再點我喔！',
+    };
+  }
+
+  return {
+    expression: 'default',
+    reply: `收到關於「${userText}」的查詢！我已記下您目前瀏覽的頁面 (${pathname})，您可以點選下方快捷問題，或直接點擊右上角「預約諮詢」由真人專屬管家一對一為您解答 🏠`,
+  };
 }
