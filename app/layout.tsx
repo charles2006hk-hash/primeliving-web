@@ -1,4 +1,3 @@
-// [官網 primeliving-web] app/layout.tsx
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -6,8 +5,8 @@ import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import RecentBookingsToast from "@/components/RecentBookingsToast";
-import BuddyAIAssistant from "@/components/BuddyAIAssistant";
 import BuddyProactiveCare from "@/components/BuddyProactiveCare";
+import BuddyAIAssistant from "@/components/BuddyAIAssistant";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -19,7 +18,6 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
-// ★ 更新為 2027 全新年度 SEO 標題與描述
 export const metadata: Metadata = {
   title: "佳寓 PrimeLiving | 2027 香港直營高品質學生及青年公寓",
   description:
@@ -49,7 +47,6 @@ export default function RootLayout({
           {children}
         </main>
 
-        {/* 列印正式合約 PDF 時自動隱藏官網頁尾、預訂吐司與 Buddy 新年浮動組件 */}
         <div className="contents print:hidden">
           <Footer />
           <RecentBookingsToast />
