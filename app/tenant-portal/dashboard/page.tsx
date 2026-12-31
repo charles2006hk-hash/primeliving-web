@@ -2367,6 +2367,7 @@ function DashboardContent() {
 
               <div className="flex-1 overflow-y-auto p-3 sm:p-6 custom-scrollbar print:p-0 print:overflow-visible">
                 <ContractDocumentView
+                  clauseSnapshot={contract2026.clauseSnapshot}
                   terms={contract2026.terms}
                   signatureDataUrl={contract2026.signatureDataUrl}
                   signedLicenseeName={contract2026.signedLicenseeName}
