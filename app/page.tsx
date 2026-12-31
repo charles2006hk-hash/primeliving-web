@@ -1,6 +1,7 @@
+// [官網 primeliving-web] app/page.tsx
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -35,7 +36,51 @@ import HomeSearch from '@/components/HomeSearch';
 import GuideAlertBar from '@/components/GuideAlertBar';
 
 // ============================================================================
-// ★ Buddy 跨組件輕量事件橋接器（通知全域 layout 內的既有 Buddy 切換情境關心話語）
+// ★ 整數「分 (Cents)」金額正規化工具（杜絕租金區間計算之浮點數誤差）
+// ============================================================================
+const toCents = (val: unknown): number => {
+  if (val === null || val === undefined || val === '') return 0;
+  const num = typeof val === 'number' ? val : Number(String(val).replace(/[^0-9.-]/g, ''));
+  return Number.isFinite(num) ? Math.round(num * 100) : 0;
+};
+const fromCents = (cents: number): number => Number((cents / 100).toFixed(2));
+
+// ============================================================================
+// ★ 香港時區 (Asia/Hong_Kong) 年度與跨年/新春節慶狀態判定
+// ============================================================================
+function getHKMarketingSeason(): { marketingYear: number; isNewYearFestive: boolean } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Hong_Kong',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .formatToParts(new Date())
+      .reduce<Record<string, number>>((acc, p) => {
+        if (p.type === 'year' || p.type === 'month' || p.type === 'day') {
+          acc[p.type] = Number(p.value);
+        }
+        return acc;
+      }, {});
+
+    const y = parts.year || 2027;
+    const m = parts.month || 1;
+    const d = parts.day || 1;
+
+    // 12 月 30 日起即預熱下一年度行銷年份 (例如 2026/12/31 直接顯示 2027)
+    const marketingYear = m === 12 && d >= 30 ? y + 1 : Math.max(2027, y);
+    // 12/29 跨年、元旦至 2/22 農曆新年元宵期間啟用賀歲視覺標註
+    const isNewYearFestive = (m === 12 && d >= 29) || m === 1 || (m === 2 && d <= 22);
+
+    return { marketingYear, isNewYearFestive };
+  } catch {
+    return { marketingYear: Math.max(2027, new Date().getFullYear()), isNewYearFestive: true };
+  }
+}
+
+// ============================================================================
+// ★ Buddy 跨組件輕量事件橋接器（通知全域 layout 內的 Buddy 切換情境關心話語）
 // ============================================================================
 export interface BuddyContextPayload {
   section: 'encyclopedia' | 'properties' | 'testimonials' | 'waitlist_modal';
@@ -128,6 +173,7 @@ const maskPropertyName = (name: string) => {
 export default function HomePage(): React.JSX.Element {
   const router = useRouter();
   const COMPANY_ID = process.env.NEXT_PUBLIC_COMPANY_ID || 'prime_living_hk';
+  const { marketingYear, isNewYearFestive } = useMemo(() => getHKMarketingSeason(), []);
 
   const [areaGuides, setAreaGuides] = useState<any[]>([]);
   const [testimonials, setTestimonials] = useState<any[]>([]);
@@ -139,11 +185,11 @@ export default function HomePage(): React.JSX.Element {
   const [leadName, setLeadName] = useState<string>('');
   const [leadPhone, setLeadPhone] = useState<string>('');
   const [leadReq, setLeadReq] = useState<string>('');
-  // ★ 防刷蜜罐欄位（真人看不見，機器人自動填寫即攔截）
+  // 防刷蜜罐欄位（真人不可見，機器人自動填寫即攔截）
   const [hpTrap, setHpTrap] = useState<string>('');
   const [submittingLead, setSubmittingLead] = useState<boolean>(false);
 
-  // ★ 區塊瀏覽感知 Refs（驅動既有 Buddy 主動問候）
+  // 區塊瀏覽感知 Refs（驅動全域 Buddy 主動問候）
   const encyclopediaRef = useRef<HTMLElement | null>(null);
   const propertiesRef = useRef<HTMLElement | null>(null);
   const testimonialsRef = useRef<HTMLElement | null>(null);
@@ -153,7 +199,7 @@ export default function HomePage(): React.JSX.Element {
       try {
         if (!db) return;
 
-        // ★ 1. 並行拉取首屏三大主集合，消除串行等待瀑布流
+        // 1. 並行拉取首屏三大主集合
         const qArea = query(
           collection(db, 'area_guides'),
           where('companyId', '==', COMPANY_ID),
@@ -195,13 +241,12 @@ export default function HomePage(): React.JSX.Element {
           .filter((t: any) => t.status === 'published' || !t.status);
         setTestimonials(publishedTests);
 
-        // ★ 2. 僅針對首頁這 3 個精選物業拉取 rooms 與 media_library（避免全表下載洩露資料與浪費額度）
+        // 2. 僅針對首頁精選物業拉取 rooms 與 media_library，節省讀取額度並避免暴露無關房源
         const propIds = propSnap.docs.map((d) => d.id);
         let allRooms: any[] = [];
         let mediaDocs: any[] = [];
 
         if (propIds.length > 0) {
-          // Firestore 單一等值 + in (最多 30 筆) 使用內建索引合併，無須額外建複合索引
           const qRooms = query(
             collection(db, 'rooms'),
             where('companyId', '==', COMPANY_ID),
@@ -242,12 +287,13 @@ export default function HomePage(): React.JSX.Element {
           let hasLow = false;
 
           if (allPropRooms.length > 0) {
-            const prices = allPropRooms
-              .map((r) => Number(r.baseRent) || 0)
-              .filter((p) => p > 0);
-            if (prices.length > 0) {
-              minPrice = Math.min(...prices);
-              maxPrice = Math.max(...prices);
+            // ★ 以整數「分 (Cents)」比較租金上下限，避免浮點數誤差
+            const priceCentsList = allPropRooms
+              .map((r) => toCents(r.baseRent))
+              .filter((c) => c > 0);
+            if (priceCentsList.length > 0) {
+              minPrice = fromCents(Math.min(...priceCentsList));
+              maxPrice = fromCents(Math.max(...priceCentsList));
             }
 
             allPropRooms.forEach((r) => {
@@ -265,7 +311,7 @@ export default function HomePage(): React.JSX.Element {
             id: docSnap.id,
             region: data.region || '',
             district: data.district || '',
-            displayName: maskPropertyName(data.name), // ★ 前端狀態僅保留脫敏後的名稱
+            displayName: maskPropertyName(data.name), // 前端狀態僅保留脫敏後的樓層與座數名稱
             primaryImage: primaryImg,
             hasPublishedRooms,
             minPrice,
@@ -285,7 +331,7 @@ export default function HomePage(): React.JSX.Element {
     fetchAllData();
   }, [COMPANY_ID]);
 
-  // ★ 3. 監聽訪客瀏覽區塊，觸發 Buddy 主動關心與導覽提示（每區塊每次瀏覽僅觸發一次，不騷擾用戶）
+  // 3. 監聽訪客瀏覽區塊，觸發 2027 版 Buddy 主動關心與導覽提示
   useEffect(() => {
     if (typeof IntersectionObserver === 'undefined') return;
     const triggered = new Set<string>();
@@ -301,17 +347,17 @@ export default function HomePage(): React.JSX.Element {
           if (sec === 'encyclopedia') {
             emitBuddyContext({
               section: 'encyclopedia',
-              message: '睇緊邊區生活圈？大圍同沙田搭東鐵返學超方便，出門睇樓記得留意我上面嘅今日香港天氣提醒呀！',
+              message: `睇緊 ${marketingYear} 邊區生活圈？大圍同沙田搭東鐵返學超方便，出門睇樓記得留意我上面嘅今日香港天氣提醒呀！`,
             });
           } else if (sec === 'properties') {
             emitBuddyContext({
               section: 'properties',
-              message: '呢度係最新上架嘅官方直營房源，全部拎包入住！如果見到心水屋苑滿租，點卡片登記候補我會幫你優先留位～',
+              message: `呢度係 ${marketingYear} 最新上架嘅官方直營房源，零中介費拎包入住！如果見到心水屋苑滿租，點卡片登記候補我會幫你優先留位～`,
             });
           } else if (sec === 'testimonials') {
             emitBuddyContext({
               section: 'testimonials',
-              message: '呢度全部係已認證師兄師姐嘅真實入住評價！有任何租房或香港生活疑問，隨時開對話框搵我傾下～',
+              message: '呢度全部係已認證師兄師姐嘅真實入住評價！有任何 2027 租房或香港生活疑問，隨時開對話框搵我傾下～',
             });
           }
         });
@@ -324,7 +370,7 @@ export default function HomePage(): React.JSX.Element {
     if (testimonialsRef.current) observer.observe(testimonialsRef.current);
 
     return () => observer.disconnect();
-  }, [loading]);
+  }, [loading, marketingYear]);
 
   const handleAreaClick = (e: React.MouseEvent<HTMLButtonElement>, area: any) => {
     e.preventDefault();
@@ -341,10 +387,8 @@ export default function HomePage(): React.JSX.Element {
 
   const handleAreaLeadSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    // 攔截自動填表機器人
     if (hpTrap.trim() !== '') return;
 
-    // 60 秒防連點刷單保護
     try {
       const lastTs = Number(sessionStorage.getItem('pl_lead_last_ts') || '0');
       if (Date.now() - lastTs < 60_000) {
@@ -362,13 +406,16 @@ export default function HomePage(): React.JSX.Element {
 
     setSubmittingLead(true);
     try {
+      // ★ 修正 type 為 'lead'（並附帶 category），確保對齊 Firestore Rules 未登入建單權限且正確匯入大系統客戶需求 CRM
       await addDoc(collection(db, 'inquiries'), {
         companyId: COMPANY_ID,
         tenantId: `visitor_${Date.now()}`,
         name: cleanName,
         phone: cleanPhone,
-        message: `【首頁卡片-候補需求】\n目標樓盤/區域：${fullArea}\n預期入住與預算：${cleanReq}`,
-        type: 'official_notice',
+        category: `${marketingYear} 滿租候補登記`,
+        roomInfo: fullArea || '',
+        message: `【首頁卡片-${marketingYear}候補需求】\n目標樓盤/區域：${fullArea}\n預期入住與預算：${cleanReq || '未填寫'}`,
+        type: 'lead',
         status: 'New',
         createdAt: serverTimestamp(),
         isExistingTenant: false,
@@ -378,7 +425,7 @@ export default function HomePage(): React.JSX.Element {
       } catch {
         // ignore
       }
-      alert('✅ 需求已成功發送給管家團隊！若有房源釋出將第一時間通知您。');
+      alert('✅ 需求已成功發送給管家團隊！若有 2027 最新房源釋出將第一時間通知您。');
       setFullArea(null);
       setLeadName('');
       setLeadPhone('');
@@ -403,12 +450,26 @@ export default function HomePage(): React.JSX.Element {
 
       <div className="relative z-10 pt-24 md:pt-32 pb-24 space-y-32">
         <section className="max-w-7xl mx-auto px-4 flex flex-col items-center text-center">
-          <div className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white/80 backdrop-blur-md border border-white/50 text-orange-600 text-xs font-black tracking-widest mb-6 shadow-sm">
-            <Sparkles size={14} /> 2026 赴港精英租房首選平台
+          {/* ★ 2027 年度品牌膠囊（元旦與新春期間自動顯示喜慶紅金漸層與賀歲標註） */}
+          <div
+            className={`inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full backdrop-blur-md text-xs font-black tracking-widest mb-6 shadow-sm ${
+              isNewYearFestive
+                ? 'bg-gradient-to-r from-red-600 via-rose-600 to-amber-500 text-white border border-amber-200/80 shadow-rose-500/20'
+                : 'bg-white/80 border border-white/50 text-orange-600'
+            }`}
+          >
+            <Sparkles size={14} className={isNewYearFestive ? 'text-amber-200' : ''} />
+            {isNewYearFestive
+              ? `🎊 ${marketingYear} 新年快樂・赴港精英直營租房首選平台`
+              : `${marketingYear} 赴港精英租房首選平台`}
           </div>
+
           <h1 className="text-4xl md:text-6xl font-black text-slate-900 mb-6 tracking-tight leading-[1.15]">
             您在香港的<br className="sm:hidden" />
-            <span className="text-orange-500 whitespace-nowrap inline-block mt-2 sm:mt-0"> 星級理想家</span>
+            <span className="text-orange-500 whitespace-nowrap inline-block mt-2 sm:mt-0">
+              {' '}
+              星級理想家
+            </span>
           </h1>
 
           <div className="w-full max-w-4xl mb-2 z-20">
@@ -427,7 +488,9 @@ export default function HomePage(): React.JSX.Element {
         >
           <div className="text-center mb-16">
             <h2 className="text-3xl font-black text-slate-900 mb-3 drop-shadow-sm">精選生活圈百科</h2>
-            <p className="text-sm text-slate-600 font-bold">深入調研區域優勢，為您匹配最適合的大學/通勤圈</p>
+            <p className="text-sm text-slate-600 font-bold">
+              深入調研 {marketingYear} 最新區域優勢，為您匹配最適合的大學／通勤圈
+            </p>
           </div>
 
           {loading ? (
@@ -444,6 +507,7 @@ export default function HomePage(): React.JSX.Element {
                 >
                   <div className="h-64 relative overflow-hidden bg-slate-200">
                     {area.imageUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
                       <img
                         src={getProxiedUrl(area.imageUrl)}
                         alt={area.name}
@@ -477,6 +541,7 @@ export default function HomePage(): React.JSX.Element {
                       </div>
                     </div>
                     <button
+                      type="button"
                       onClick={(e) => handleAreaClick(e, area)}
                       disabled={loadingArea === area.id}
                       className="w-full mt-auto py-4 bg-white border border-slate-100 rounded-2xl font-black text-slate-700 flex items-center justify-center gap-2 hover:bg-slate-900 hover:text-white transition-all shadow-sm disabled:opacity-70 cursor-pointer"
@@ -505,7 +570,8 @@ export default function HomePage(): React.JSX.Element {
         >
           <div className="flex justify-between items-end mb-12 border-b border-slate-300/50 pb-4">
             <h2 className="text-3xl font-black text-slate-900 tracking-tight flex items-center gap-3 drop-shadow-sm">
-              <div className="w-2 h-8 bg-orange-500 rounded-full shadow-md shadow-orange-500/50" /> 最新上架盤源
+              <div className="w-2 h-8 bg-orange-500 rounded-full shadow-md shadow-orange-500/50" />{' '}
+              {marketingYear} 最新上架盤源
             </h2>
             <Link href="/properties" className="text-sm font-black text-orange-600 hover:underline">
               查看全部
@@ -520,7 +586,7 @@ export default function HomePage(): React.JSX.Element {
                   setFullArea(prop.displayName);
                   emitBuddyContext({
                     section: 'waitlist_modal',
-                    message: `【${prop.displayName}】真係好搶手！留低微信或電話，一有師兄師姐退租或者新房釋出，管家第一時間通知你！`,
+                    message: `【${prop.displayName}】真係好搶手！留低微信或電話，一有 ${marketingYear} 新房釋出或者師兄師姐退租，管家第一時間通知你！`,
                   });
                 }
               };
@@ -547,6 +613,7 @@ export default function HomePage(): React.JSX.Element {
 
                   <div className="h-52 relative overflow-hidden bg-slate-100 shrink-0">
                     {prop.primaryImage ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
                       <img
                         src={getProxiedUrl(prop.primaryImage)}
                         alt={prop.displayName}
@@ -559,7 +626,8 @@ export default function HomePage(): React.JSX.Element {
                       </div>
                     )}
                     <div className="absolute top-4 left-4 px-3 py-1 bg-white/90 backdrop-blur-sm rounded-lg text-[10px] font-black text-slate-800 shadow-sm border border-white/50 z-10">
-                      <MapPin size={12} className="inline mr-1 text-orange-500" /> {prop.region} {prop.district}
+                      <MapPin size={12} className="inline mr-1 text-orange-500" /> {prop.region}{' '}
+                      {prop.district}
                     </div>
                   </div>
 
@@ -572,7 +640,9 @@ export default function HomePage(): React.JSX.Element {
                       {prop.minPrice > 0 ? (
                         <p className="text-xl font-bold text-red-500 tracking-tight">
                           ${prop.minPrice.toLocaleString()}{' '}
-                          {prop.maxPrice > prop.minPrice ? `- $${prop.maxPrice.toLocaleString()}` : ''}{' '}
+                          {prop.maxPrice > prop.minPrice
+                            ? `- $${prop.maxPrice.toLocaleString()}`
+                            : ''}{' '}
                           <span className="text-xs text-slate-500 font-normal">/月</span>
                         </p>
                       ) : (
@@ -581,7 +651,9 @@ export default function HomePage(): React.JSX.Element {
 
                       <div className="flex gap-2 text-[10px] font-bold text-slate-500">
                         {prop.floors?.hasHigh && <span>高層</span>}
-                        {prop.floors?.hasHigh && (prop.floors.hasMid || prop.floors.hasLow) && <span>|</span>}
+                        {prop.floors?.hasHigh && (prop.floors.hasMid || prop.floors.hasLow) && (
+                          <span>|</span>
+                        )}
                         {prop.floors?.hasMid && <span>中層</span>}
                         {prop.floors?.hasMid && prop.floors.hasLow && <span>|</span>}
                         {prop.floors?.hasLow && <span>低層</span>}
@@ -632,7 +704,10 @@ export default function HomePage(): React.JSX.Element {
                   key={t.id}
                   className="bg-white/70 backdrop-blur-xl p-10 rounded-[2.5rem] relative border border-white/80 shadow-xl shadow-slate-200/40 hover:bg-white/90 transition-colors"
                 >
-                  <Quote className="absolute top-8 right-8 text-orange-300 opacity-40 drop-shadow-sm" size={48} />
+                  <Quote
+                    className="absolute top-8 right-8 text-orange-300 opacity-40 drop-shadow-sm"
+                    size={48}
+                  />
                   <div className="flex items-center gap-4 mb-6">
                     <div className="w-12 h-12 bg-gradient-to-br from-orange-400 to-orange-600 rounded-2xl flex items-center justify-center text-white font-black text-xl italic shadow-md shadow-orange-500/30">
                       {t.name?.[0]}
@@ -661,6 +736,7 @@ export default function HomePage(): React.JSX.Element {
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="bg-white border border-slate-100 rounded-3xl p-8 w-full max-w-4xl shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-300 max-h-[95vh] overflow-y-auto custom-scrollbar">
             <button
+              type="button"
               onClick={() => setFullArea(null)}
               className="absolute top-4 right-4 p-2 text-slate-400 hover:bg-slate-100 rounded-full transition"
             >
@@ -673,17 +749,16 @@ export default function HomePage(): React.JSX.Element {
             </div>
 
             <h3 className="text-2xl font-black text-slate-900 mb-2 text-center">
-              抱歉，【{fullArea}】目前已全數租滿！
+              抱歉，【{fullArea}】目前現房已全數租滿！
             </h3>
             <p className="text-slate-600 mb-8 font-medium max-w-2xl mx-auto text-center">
-              佳寓的高性價比房源通常會被迅速預訂。請留下您的需求，若有租客提前退租或新盤上架，專屬管家會為您優先保留。
+              佳寓的高性價比房源通常會被迅速預訂。請留下您的 {marketingYear} 入住需求，若有租客退租或新盤釋出，專屬管家會為您優先保留。
             </p>
 
             <form
               onSubmit={handleAreaLeadSubmit}
               className="max-w-2xl mx-auto bg-slate-50 p-6 rounded-2xl shadow-inner border border-slate-200 text-left grid grid-cols-2 gap-4 mb-8"
             >
-              {/* 隱形防刷蜜罐欄位 */}
               <input
                 type="text"
                 name="company_website_trap"
@@ -708,7 +783,9 @@ export default function HomePage(): React.JSX.Element {
                 />
               </div>
               <div className="col-span-2 sm:col-span-1">
-                <label className="block text-xs font-bold text-slate-500 mb-1">聯絡電話 / WeChat *</label>
+                <label className="block text-xs font-bold text-slate-500 mb-1">
+                  聯絡電話 / WeChat *
+                </label>
                 <input
                   required
                   maxLength={50}
@@ -720,14 +797,16 @@ export default function HomePage(): React.JSX.Element {
                 />
               </div>
               <div className="col-span-2">
-                <label className="block text-xs font-bold text-slate-700 mb-1">預期入住時間與預算</label>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  預期入住時間與預算
+                </label>
                 <input
                   maxLength={200}
                   type="text"
                   value={leadReq}
                   onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLeadReq(e.target.value)}
                   className="w-full border border-slate-300 rounded-xl p-3 text-sm font-bold text-slate-900 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-500/20 bg-white placeholder:text-slate-400"
-                  placeholder="例如: 8月中入住，【預算 $10000】左右"
+                  placeholder={`例如: ${marketingYear}年8月中入住，【預算 $7,500】左右`}
                 />
               </div>
               <div className="col-span-2 mt-2">
@@ -736,7 +815,11 @@ export default function HomePage(): React.JSX.Element {
                   disabled={submittingLead}
                   className="w-full bg-slate-900 text-white font-black text-lg py-3.5 rounded-xl hover:bg-orange-500 transition-all shadow-md flex justify-center items-center active:scale-[0.98]"
                 >
-                  {submittingLead ? <Loader2 className="animate-spin" size={24} /> : '送出候補優先登記'}
+                  {submittingLead ? (
+                    <Loader2 className="animate-spin" size={24} />
+                  ) : (
+                    `送出 ${marketingYear} 候補優先登記`
+                  )}
                 </button>
               </div>
             </form>
@@ -746,7 +829,7 @@ export default function HomePage(): React.JSX.Element {
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 {[
                   { name: '大埔中心 (近教大)', status: '尚有少量空房', search: '大埔' },
-                  { name: '沙田市中心 (近中大)', status: '熱門房源', search: '沙田' },
+                  { name: '沙田市中心 (近中大)', status: `${marketingYear} 熱門房源`, search: '沙田' },
                   { name: '紅磡 (近理大/城大)', status: '即將滿租', search: '紅磡' },
                 ].map((rec, idx) => (
                   <Link
@@ -757,7 +840,8 @@ export default function HomePage(): React.JSX.Element {
                   >
                     <h5 className="font-bold text-slate-800 text-sm">{rec.name}</h5>
                     <p className="text-xs text-emerald-600 mt-1.5 font-bold flex items-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> {rec.status}
+                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />{' '}
+                      {rec.status}
                     </p>
                   </Link>
                 ))}
