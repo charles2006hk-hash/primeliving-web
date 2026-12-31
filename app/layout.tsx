@@ -1,13 +1,13 @@
+// [官網 primeliving-web] app/layout.tsx
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
-// ★ 引入統一組件
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import RecentBookingsToast from "@/components/RecentBookingsToast";
 import BuddyAIAssistant from "@/components/BuddyAIAssistant";
-import BuddyProactiveCare from "@/components/BuddyProactiveCare";
+// ★ 移除 Git 儲存庫中不存在的 BuddyProactiveCare 以修復 Turbopack Module not found 錯誤
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -21,7 +21,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "佳寓 PrimeLiving | 香港直營高品質學生公寓",
-  description: "專為赴港留學生與高才精英打造的星級理想家，提供拎包入住、官方直營、專業管家服務。",
+  description:
+    "專為赴港留學生與高才精英打造的星級理想家，提供拎包入住、官方直營、專業管家服務。",
 };
 
 export default function RootLayout({
@@ -33,26 +34,28 @@ export default function RootLayout({
     <html
       lang="zh-HK"
       suppressHydrationWarning
-      // ★ 強制加入 light class，徹底封殺深色模式黑底
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased light`}
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased light print:h-auto`}
     >
+      {/* ★ 加入 print:bg-white print:overflow-visible，確保租客列印 4 頁雙語電子合約時不被截斷 */}
       <body
         suppressHydrationWarning
-        className="min-h-full flex flex-col relative bg-slate-50 text-slate-900"
+        className="min-h-full flex flex-col relative bg-slate-50 text-slate-900 print:block print:h-auto print:overflow-visible print:bg-white"
       >
-        <Navbar />
+        {/* ★ 列印正式合約 PDF 時自動隱藏官網導覽列 */}
+        <div className="contents print:hidden">
+          <Navbar />
+        </div>
 
-        {/* ★ 移除了 pt-20 md:pt-24，讓畫面背景直接頂到最上方，完美融入毛玻璃導航列 */}
-        <main className="flex-grow flex flex-col">
+        <main className="flex-grow flex flex-col print:block print:h-auto print:overflow-visible">
           {children}
         </main>
 
-        <Footer />
-
-        {/* ★ 全站共用浮動組件：左下角預訂通知 + 右下角 Buddy 主動關懷氣泡 & AI 管家 */}
-        <RecentBookingsToast />
-        <BuddyProactiveCare />
-        <BuddyAIAssistant />
+        {/* ★ 列印正式合約 PDF 時自動隱藏官網頁尾、預訂吐司與 AI 客服浮動視窗 */}
+        <div className="contents print:hidden">
+          <Footer />
+          <RecentBookingsToast />
+          <BuddyAIAssistant />
+        </div>
       </body>
     </html>
   );
