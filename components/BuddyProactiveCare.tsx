@@ -1,70 +1,90 @@
-// [官網 primeliving-web] components/BuddyProactiveCare.tsx
 'use client';
 
 import React, { useState, useEffect } from 'react';
 import { usePathname } from 'next/navigation';
 import { Sparkles, X, Gift, ArrowRight } from 'lucide-react';
 
-/** 依香港時區 (UTC+8) 取得當前年份，避免跨年前 8 小時因 UTC 時差顯示舊年份 */
-export function getHKYear(): number {
-  try {
-    const hkDateStr = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Hong_Kong',
-      year: 'numeric',
-    }).format(new Date());
-    return Number(hkDateStr) || 2027;
-  } catch {
-    return Math.max(2027, new Date().getFullYear());
-  }
+const HK_TZ = 'Asia/Hong_Kong';
+// 2027 農曆正月初一為 2027-02-06；新年後 30 天為 2027-03-08
+const CNY_2027_START_ISO = '2027-02-06';
+const CNY_2027_RESTORE_AFTER_DAYS = 30;
+const DISMISS_STORAGE_KEY = 'pl_buddy_ny2027_dismissed';
+
+function getHKDateIso(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: HK_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${map.year}-${map.month}-${map.day}`;
+}
+
+function diffCalendarDays(targetIso: string, todayIso: string): number {
+  const [ty, tm, td] = targetIso.split('-').map(Number);
+  const [cy, cm, cd] = todayIso.split('-').map(Number);
+  return Math.round((Date.UTC(cy, cm - 1, cd) - Date.UTC(ty, tm - 1, td)) / 86_400_000);
+}
+
+/**
+ * 判斷是否處於 2027 元旦及農曆新年後 30 天內：
+ * - 2026-12-30 起啟用（提前迎接 2027）
+ * - 2027-02-06 起算第 30 天（2027-03-08）後自動還原
+ */
+export function isWithin2027NewYearWindow(now = new Date()): boolean {
+  const todayIso = getHKDateIso(now);
+  if (todayIso < '2026-12-30') return false;
+  const daysSinceCny = diffCalendarDays(CNY_2027_START_ISO, todayIso);
+  return daysSinceCny <= CNY_2027_RESTORE_AFTER_DAYS;
 }
 
 const NEW_YEAR_GREETINGS = [
   {
-    badge: '🎊 2027 Happy New Year',
-    title: '元旦快樂！Buddy 祝您 2027 萬事勝意 ✨',
-    desc: '新一年赴港升學或工作？2027 學年直營房源現已開放搶先預訂，早鳥鎖房享專屬禮遇！',
+    badge: '2027 Happy New Year',
+    title: '元旦快樂！Buddy 祝您 2027 萬事勝意',
+    desc: '2027 學年直營房源現已開放搶先預訂，早鳥鎖房享專屬禮遇。',
     ctaText: '查詢 2027 房源優惠',
     ctaHref: '/properties',
   },
   {
-    badge: '🧧 佳寓新年暖心守護',
-    title: '2027 新年新氣象，拎包入住星級家 🏠',
-    desc: '官方直營零中介費・雙語正規許用協議・專屬管家全程跟進，需要 Buddy 為您推薦地區嗎？',
+    badge: '佳寓新年暖心守護',
+    title: '2027 新年新氣象，拎包入住星級家',
+    desc: '官方直營零中介費、雙語正規許用協議、專屬管家全程跟進。',
     ctaText: '召喚 Buddy 選房',
-    action: 'open-buddy',
+    action: 'open-buddy' as const,
   },
 ];
 
 export default function BuddyProactiveCare() {
-  const pathname = usePathname() || '';
+  const pathname = usePathname() || '/';
   const [visible, setVisible] = useState(false);
   const [msgIndex, setMsgIndex] = useState(0);
 
-  // 在租客後台內部儀表板或簽約頁不主動彈出行銷氣泡，避免遮擋帳單與合約操作
+  const isFestiveActive = isWithin2027NewYearWindow();
   const isQuietRoute =
     pathname.startsWith('/tenant-portal/dashboard') ||
     pathname.startsWith('/sign') ||
     pathname.startsWith('/sales-sign');
 
   useEffect(() => {
-    if (isQuietRoute) {
+    if (!isFestiveActive || isQuietRoute) {
       setVisible(false);
       return;
     }
 
-    const dismissed =
-      typeof window !== 'undefined' &&
-      window.sessionStorage.getItem('pl_buddy_ny2027_dismissed') === '1';
+    let dismissed = false;
+    try {
+      dismissed = window.sessionStorage.getItem(DISMISS_STORAGE_KEY) === '1';
+    } catch {
+      // Serverless / 隱私模式儲存受限時安全降級
+    }
     if (dismissed) return;
 
-    const showTimer = window.setTimeout(() => {
-      setVisible(true);
-    }, 1800);
-
+    const showTimer = window.setTimeout(() => setVisible(true), 1200);
     return () => window.clearTimeout(showTimer);
-  }, [isQuietRoute]);
+  }, [isFestiveActive, isQuietRoute]);
 
-  // 自動輪播兩則元旦/新年祝福文案
   useEffect(() => {
     if (!visible) return;
     const rotateTimer = window.setInterval(() => {
@@ -76,53 +96,51 @@ export default function BuddyProactiveCare() {
   const handleDismiss = (e: React.MouseEvent) => {
     e.stopPropagation();
     setVisible(false);
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem('pl_buddy_ny2027_dismissed', '1');
+    try {
+      window.sessionStorage.setItem(DISMISS_STORAGE_KEY, '1');
+    } catch {
+      // ignore
     }
   };
 
-  const handleCtaClick = () => {
-    const current = NEW_YEAR_GREETINGS[msgIndex];
-    if (current.action === 'open-buddy') {
-      // 發送自訂事件供 BuddyAIAssistant 監聽展開，並嘗試點擊右下角 AI 按鈕作為保底
-      window.dispatchEvent(new CustomEvent('pl:open-buddy-assistant', {
-        detail: { presetPrompt: '你好 Buddy！祝你新年快樂，我想了解 2027 最新可預訂的香港公寓房源。' },
-      }));
-      const buddyBtn = document.querySelector<HTMLButtonElement>('[data-buddy-trigger="true"]');
-      buddyBtn?.click();
-      setVisible(false);
-    }
+  const handleOpenBuddy = () => {
+    window.dispatchEvent(
+      new CustomEvent('pl:open-buddy-assistant', {
+        detail: {
+          presetPrompt:
+            '你好 Buddy！祝你 2027 新年快樂，我想了解最新可預訂的香港公寓房源。',
+        },
+      })
+    );
+    document.querySelector<HTMLButtonElement>('[data-buddy-trigger="true"]')?.click();
+    setVisible(false);
   };
 
-  if (!visible || isQuietRoute) return null;
+  if (!visible || !isFestiveActive || isQuietRoute) return null;
 
   const currentMsg = NEW_YEAR_GREETINGS[msgIndex];
 
   return (
     <div
-      className="fixed bottom-24 right-4 sm:right-6 z-40 max-w-[310px] sm:max-w-[340px] animate-in fade-in slide-in-from-bottom-4 duration-300 print:hidden"
+      className="fixed bottom-[108px] right-4 sm:right-6 z-40 max-w-[310px] sm:max-w-[340px] animate-in fade-in slide-in-from-bottom-4 duration-300 print:hidden"
       role="status"
       aria-live="polite"
     >
       <div className="relative rounded-2xl bg-gradient-to-br from-rose-600 via-red-600 to-amber-500 p-[2px] shadow-2xl shadow-rose-600/25">
-        {/* 關閉按鈕 */}
         <button
           type="button"
           onClick={handleDismiss}
           aria-label="關閉新年祝福提示"
-          className="absolute -top-2.5 -right-2.5 z-10 w-6 h-6 rounded-full bg-slate-900 text-white hover:bg-slate-700 flex items-center justify-center shadow-md transition"
+          className="absolute -top-2.5 -right-2.5 z-10 w-6 h-6 rounded-full bg-slate-900 text-white hover:bg-slate-700 flex items-center justify-center shadow-md transition cursor-pointer"
         >
           <X size={13} />
         </button>
 
         <div className="bg-white/95 backdrop-blur-md rounded-[14px] p-3.5 sm:p-4">
-          {/* 頂部：Buddy 2027 新年限定形象頭像 + 節慶標籤 */}
           <div className="flex items-center gap-2.5 mb-2">
             <div className="relative shrink-0">
               <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-red-600 via-rose-500 to-amber-500 flex items-center justify-center text-white shadow-md border-2 border-amber-200">
-                <span className="text-xl leading-none select-none" role="img" aria-label="Festive Buddy">
-                  🧧
-                </span>
+                <span className="text-lg font-black leading-none select-none">福</span>
               </div>
               <span className="absolute -top-1.5 -left-1.5 px-1.5 py-0.5 rounded-full bg-amber-400 text-red-950 text-[9px] font-black tracking-tighter shadow-sm border border-white">
                 2027
@@ -160,7 +178,7 @@ export default function BuddyProactiveCare() {
             ) : (
               <button
                 type="button"
-                onClick={handleCtaClick}
+                onClick={handleOpenBuddy}
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-amber-500 hover:from-rose-700 hover:to-amber-600 text-white text-[11px] font-black shadow-sm transition active:scale-95 cursor-pointer"
               >
                 {currentMsg.ctaText}
@@ -170,7 +188,6 @@ export default function BuddyProactiveCare() {
           </div>
         </div>
 
-        {/* 指向右下角 Buddy 主按鈕的小箭頭 */}
         <div className="absolute -bottom-1.5 right-7 w-3 h-3 bg-amber-500 rotate-45" />
       </div>
     </div>
