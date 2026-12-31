@@ -29,6 +29,7 @@ import {
   buildBuddyCareQueue,
   generateBuddySmartReply,
 } from '@/lib/buddy-intelligence';
+import { isWithin2027NewYearWindow } from '@/components/BuddyProactiveCare';
 
 export type BuddyExpression = 'default' | 'curious' | 'thinking' | 'celebration' | 'confused';
 export type BuddyCostume = 'default' | 'new_year' | 'halloween' | 'christmas';
@@ -75,7 +76,7 @@ function getCurrentHKYear(): number {
   }
 }
 
-/** 判斷目前是否處於跨年／元旦／農曆新年檔期，並產生對應置頂賀歲關懷卡 */
+/** 判斷目前是否處於跨年／元旦／農曆新年後 30 天檔期，並產生對應置頂賀歲關懷卡 */
 function getFestiveNewYearCare(): {
   isNewYearSeason: boolean;
   isJanFirstWeek: boolean;
@@ -107,8 +108,8 @@ function getFestiveNewYearCare(): {
     };
   }
 
-  // B. 元旦後至農曆新年元宵檔期 (1/8 - 2/22，2027 農曆正月初一為 2/6)
-  if ((m === 1 && d >= 8) || (m === 2 && d <= 22)) {
+  // B. 元旦後至農曆新年後 30 天（同步 isWithin2027NewYearWindow，2027-03-08 後自動還原）
+  if (isWithin2027NewYearWindow()) {
     return {
       isNewYearSeason: true,
       isJanFirstWeek: false,
@@ -228,15 +229,16 @@ export default function BuddyAIAssistant() {
   const overrideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ==========================================================================
-  // 1. 節慶自動換裝（涵蓋 12/29 跨年、2027 元旦至農曆新年 2/22）+ Firestore 快取讀取
+  // 1. 節慶自動換裝（2027 新年視窗至農曆新年後 30 天自動還原）+ Firestore 快取讀取
   // ==========================================================================
   useEffect(() => {
     const detectHKCostume = (): BuddyCostume => {
+      // ★ 方案 2 同步：2026-12-30 至 2027-03-08（農曆新年後 30 天）統一啟用新年造型
+      if (isWithin2027NewYearWindow()) return 'new_year';
       const { month: m, day: d } = getHKDateParts();
       if (m === 12 && d >= 10 && d <= 28) return 'christmas';
       if (m === 10 && d >= 24 && d <= 31) return 'halloween';
-      // ★ 擴充：12/29 跨年前夕一路覆蓋 2027 元旦與農曆新年至 2/22
-      if ((m === 12 && d >= 29) || m === 1 || (m === 2 && d <= 22)) return 'new_year';
+      if ((m === 1 && d >= 22) || (m === 2 && d <= 20)) return 'new_year';
       return 'default';
     };
 
@@ -570,7 +572,7 @@ export default function BuddyAIAssistant() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isOpen]);
 
-  // 頭像路徑解析：若新年服裝圖檔尚未上傳導致 onError，自動退回 celebration / default 確保不破圖
+  // 頭像路徑解析：若新年服裝圖檔尚未上傳導致 onError，自動退回 default 確保不破圖
   const currentAvatar = useMemo(() => {
     if (avatarFallback) return BUDDY_ASSETS.default;
     if (status === 'default' && costume !== 'default') {
@@ -590,12 +592,20 @@ export default function BuddyAIAssistant() {
     }
   };
 
+  // ★ 方案 2：2027 新年視窗內（至農曆新年後 30 天，即 2027-03-08）由 BuddyProactiveCare 接管新年卡，避免雙氣泡重疊
+  const isExternalFestiveCardActive =
+    isWithin2027NewYearWindow() &&
+    !pathname.startsWith('/tenant-portal/dashboard') &&
+    !pathname.startsWith('/sign') &&
+    !pathname.startsWith('/sales-sign');
+
   const activeCare: BuddyCareMessage | null = browsingOverride || careQueue[careIdx] || null;
   const showRichCareCard =
-    isHomePage ||
-    festiveMeta.isJanFirstWeek ||
-    activeCare?.category === 'warning' ||
-    Boolean(browsingOverride);
+    !isExternalFestiveCardActive &&
+    (isHomePage ||
+      festiveMeta.isJanFirstWeek ||
+      activeCare?.category === 'warning' ||
+      Boolean(browsingOverride));
 
   const renderCategoryIcon = (cat?: BuddyCareCategory) => {
     switch (cat) {
@@ -822,7 +832,7 @@ export default function BuddyAIAssistant() {
       )}
 
       {/* ==================================================================== */}
-      {/* B. 未展開聊天室時：Buddy 頭像上方智能關懷與 2027 新年祝福氣泡        */}
+      {/* B. 未展開聊天室時：Buddy 頭像上方智能關懷與祝福氣泡（期滿自動恢復）  */}
       {/* ==================================================================== */}
       {!isOpen && showAutoBubble && showRichCareCard && activeCare && (
         <div
@@ -969,7 +979,7 @@ export default function BuddyAIAssistant() {
       {/* C. 右下角常駐懸浮觸發按鈕：Muse 純白圓框 + 2027 新年賀歲金章         */}
       {/* ==================================================================== */}
       <div className="pointer-events-auto group relative flex items-center">
-        {!isOpen && (!showRichCareCard || !showAutoBubble) && (
+        {!isOpen && (!showRichCareCard || !showAutoBubble) && !isExternalFestiveCardActive && (
           <div
             className={`pointer-events-none mr-3 hidden sm:flex items-center gap-1.5 whitespace-nowrap rounded-2xl border border-slate-200/80 bg-white/95 backdrop-blur-md px-3.5 py-2 text-xs font-bold text-slate-700 shadow-lg transition-all duration-300 ${
               showAutoBubble && !showRichCareCard
