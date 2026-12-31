@@ -1,47 +1,8 @@
 // [官網 primeliving-web] app/api/contracts/tenant-view/route.ts
 import { NextResponse } from 'next/server';
-import { getApps, initializeApp, cert } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { adminDb } from '@/lib/firebase-admin';
 
 export const dynamic = 'force-dynamic';
-
-/**
- * 獨立安全初始化 Firebase Admin Firestore（單例防重載，免依賴 @/lib/firebaseAdmin 檔名差異）
- * 相容整包 JSON 字串或拆分的 PROJECT_ID / CLIENT_EMAIL / PRIVATE_KEY 環境變數
- */
-function getAdminDb() {
-  if (!getApps().length) {
-    const rawJson =
-      process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
-      process.env.FIREBASE_ADMIN_CREDENTIALS ||
-      process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON;
-
-    if (rawJson) {
-      const parsed = JSON.parse(rawJson);
-      if (typeof parsed.private_key === 'string') {
-        parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
-      }
-      initializeApp({ credential: cert(parsed) });
-    } else {
-      const projectId =
-        process.env.FIREBASE_PROJECT_ID ||
-        process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID;
-      const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-      const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
-
-      if (!projectId || !clientEmail || !privateKey) {
-        throw new Error(
-          '伺服器缺少 Firebase Admin 環境變數 (FIREBASE_PROJECT_ID / FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY)'
-        );
-      }
-
-      initializeApp({
-        credential: cert({ projectId, clientEmail, privateKey }),
-      });
-    }
-  }
-  return getFirestore();
-}
 
 function norm(val: unknown): string {
   return String(val || '')
@@ -50,14 +11,17 @@ function norm(val: unknown): string {
     .replace(/[\s\-()]/g, '');
 }
 
+/**
+ * POST：供官網 /tenant-portal/dashboard 已登入租客同源安全讀取名下 2026 雙語電子許用協議
+ * 核驗邏輯與 /api/tenant-auth 完全對齊，並剔除私密 editToken 與明文 signToken
+ */
 export async function POST(request: Request) {
   try {
-    const adminDb = getAdminDb();
     const body = await request.json();
     const tenantId = String(body?.tenantId || '').trim();
     const verifier = norm(body?.verifier);
 
-    if (!tenantId || !verifier || verifier.length < 3) {
+    if (!tenantId || !verifier || verifier.length < 4) {
       return NextResponse.json(
         { success: false, error: '缺少租客識別資訊或核驗憑證' },
         { status: 400 }
@@ -70,24 +34,37 @@ export async function POST(request: Request) {
     }
 
     const tData = tenantSnap.data() || {};
+
+    // 建立與 tenant-auth 完全一致的合法核驗池（包含電話末4碼、證件末4碼、contractId 及新合約編號）
+    const fullId = String(
+      tData.identityNumber || tData.idCard || tData.idNumber || tData.passport || ''
+    )
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toLowerCase();
+    const idLast4 = fullId.length >= 4 ? fullId.slice(-4) : '';
+
+    const phoneDigits = String(tData.phone || '').replace(/\D/g, '');
+    const phoneLast4 = phoneDigits.length >= 4 ? phoneDigits.slice(-4) : '';
+
     const candidates = [
+      idLast4,
+      phoneLast4,
+      fullId,
+      phoneDigits,
       norm(tData.contractId),
-      norm(tData.phone),
+      norm(tData.latestContractRefNo),
       norm(tData.email),
-      norm(tData.identityNumber),
-      norm(tData.idCard),
-      norm(tData.idNumber),
-      norm(tData.passport),
       norm(tData.accessCode),
-    ].filter((x) => x.length >= 3);
+    ].filter((x) => x.length >= 4);
 
     const isVerified = candidates.some(
-      (c) => c === verifier || (verifier.length >= 4 && c.endsWith(verifier))
+      (c) => c === verifier || c.endsWith(verifier) || verifier.endsWith(c)
     );
     if (!isVerified) {
       return NextResponse.json({ success: false, error: '租客身分憑證核驗不符' }, { status: 403 });
     }
 
+    // 優先讀取 latestContractId，若無則依 activatedTenantId / terms.tenantId 查找有效 2026 合約
     let contractSnap: FirebaseFirestore.DocumentSnapshot | null = null;
     const explicitId = String(body?.contractId || tData.latestContractId || '').trim();
 
@@ -129,7 +106,6 @@ export async function POST(request: Request) {
       String(cData.status || '')
     );
 
-    // 嚴格剔除私密 Token，僅於未簽續約時回傳跳往大系統簽署中心之安全連結
     const { signToken, editToken: _e, ...readonlyContract } = cData;
 
     const adminBaseUrl = (
